@@ -106,14 +106,14 @@ export class ActiveEffectHUD {
 
   /**
    * Build a text object for a single active effect row.
-   * Format: "[icon] [label] - [duration]"
+   * Format: "[icon] [label] - [expiry]"
    */
   private createEffectRow(effect: ActiveEffectSummary): Phaser.GameObjects.Text {
     const icon = EVENT_TYPE_ICONS[effect.cardType] ?? '📋';
     const label = EVENT_TYPE_LABELS[effect.cardType] ?? effect.cardType;
-    const durationText = this.formatDuration(effect);
+    const expiryText = this.formatExpiry(effect);
 
-    const rowText = this.scene.add.text(0, 0, `${icon} ${label} - ${durationText}`, {
+    const rowText = this.scene.add.text(0, 0, `${icon} ${label} - ${expiryText}`, {
       color: EFFECT_TEXT_COLOR,
       fontSize: EFFECT_FONT_SIZE,
       fontFamily: UI_FONT_FAMILY,
@@ -124,13 +124,13 @@ export class ActiveEffectHUD {
   }
 
   /**
-   * Format the duration label for an effect.
+   * Format the expiry label for an effect.
    *
    * Every persistent effect lasts until the end of the drawing player's next
    * turn, so the useful information is WHO drew it, not a turn count. Falls
    * back to "active" when the drawing player cannot be identified.
    */
-  private formatDuration(effect: ActiveEffectSummary): string {
+  private formatExpiry(effect: ActiveEffectSummary): string {
     if (effect.drawingPlayerId && effect.drawingPlayerId === this.playerLookup?.getLocalPlayerId()) {
       return 'until end of your next turn';
     }

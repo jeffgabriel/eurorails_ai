@@ -212,7 +212,7 @@ describe('ActiveEffectHUD', () => {
     });
   });
 
-  describe('updateEffects — duration formatting', () => {
+  describe('updateEffects — expiry formatting', () => {
     const rowTexts = (): string[] => scene._textObjects.map((t) => t.text);
 
     const hudWithPlayers = (
