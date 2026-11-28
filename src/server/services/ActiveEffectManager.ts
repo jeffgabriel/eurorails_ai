@@ -116,6 +116,11 @@ export class ActiveEffectManager {
    * An effect expires when:
    *   expiresAfterTurnNumber <= completedTurnNumber
    *   AND drawingPlayerIndex === completedPlayerIndex
+   *
+   * `completedTurnNumber` is the number of the turn the player just FINISHED,
+   * not their next one. An effect drawn during turn N has
+   * `expiresAfterTurnNumber = N + 1`, so it survives the end of turn N and is
+   * removed at the end of the drawing player's next turn.
    */
   async cleanupExpiredEffects(
     gameId: string,

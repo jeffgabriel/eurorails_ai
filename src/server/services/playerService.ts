@@ -947,9 +947,10 @@ export class PlayerService {
    * their own at the START of their turn (`BotTurnTrigger.onTurnChange`) and
    * then call `advanceTurn`; doing it there would count bot turns twice.
    *
-   * The turn number is incremented BEFORE the advance so effect expiry
-   * (`cleanupExpiredEffects`) sees the same post-increment number it did when
-   * the client persisted the increment ahead of the end-turn call.
+   * Effect expiry (`cleanupExpiredEffects`) is given the number of the turn
+   * that just finished — the value BEFORE the increment. An event drawn during
+   * turn N expires after turn N+1, so passing the post-increment number would
+   * expire it at the end of the turn it was drawn in (issue #320, D14).
    *
    * @returns the ending player's id and new turn number, and the new current
    *   player index — all read inside the transaction, so nothing can fail
@@ -986,6 +987,7 @@ export class PlayerService {
         [gameId, playerId],
       );
       turnNumber = Number(turnRow.rows[0]?.current_turn_number);
+      const completedTurnNumber = turnNumber - 1;
 
       if (gameStatus === "initialBuild") {
         emitAfterCommit = await InitialBuildService.advanceTurnWithClient(
@@ -1000,7 +1002,13 @@ export class PlayerService {
         );
         const playerCount: number = countResult.rows[0]?.count || 1;
         const nextIndex = (currentPlayerIndex + 1) % playerCount;
-        await PlayerService.updateCurrentPlayerIndex(gameId, nextIndex, client, currentPlayerIndex);
+        await PlayerService.updateCurrentPlayerIndex(
+          gameId,
+          nextIndex,
+          client,
+          currentPlayerIndex,
+          completedTurnNumber,
+        );
       }
 
       // Read the resolved index (after any Derailment skips) before committing.
@@ -1036,12 +1044,19 @@ export class PlayerService {
    *
    * When neither `client` nor `prevPlayerIndex` is provided (legacy path),
    * skips effect management entirely — existing callers are unaffected.
+   *
+   * `completedTurnNumber` is the number of the turn the previous player just
+   * finished. Callers that increment `current_turn_number` at the END of the
+   * turn (humans) must pass the pre-increment value. When omitted, the previous
+   * player's stored `current_turn_number` is used, which is correct for bots:
+   * they increment at the START of their turn.
    */
   static async updateCurrentPlayerIndex(
     gameId: string,
     currentPlayerIndex: number,
     client?: import('pg').PoolClient,
     prevPlayerIndex?: number,
+    completedTurnNumber?: number,
   ): Promise<void> {
     const query = `
             UPDATE games
@@ -1058,12 +1073,18 @@ export class PlayerService {
     // ── Transactional turn lifecycle (SP-3) ──────────────────────────────────
     if (client && prevPlayerIndex !== undefined) {
       // Step 1: Clean up effects that expired when prevPlayer completed their turn.
-      // Use the previous player's current_turn_number as the completed turn number.
-      const prevPlayerRow = await client.query(
-        'SELECT id, current_turn_number FROM players WHERE game_id = $1 ORDER BY created_at ASC LIMIT 1 OFFSET $2',
-        [gameId, prevPlayerIndex],
-      );
-      const prevTurnNumber: number = Number(prevPlayerRow.rows[0]?.current_turn_number ?? 0);
+      // The completed turn number comes from the caller when it has already
+      // incremented the counter; otherwise the stored number is the turn played.
+      let prevTurnNumber: number;
+      if (completedTurnNumber !== undefined) {
+        prevTurnNumber = completedTurnNumber;
+      } else {
+        const prevPlayerRow = await client.query(
+          'SELECT id, current_turn_number FROM players WHERE game_id = $1 ORDER BY created_at ASC LIMIT 1 OFFSET $2',
+          [gameId, prevPlayerIndex],
+        );
+        prevTurnNumber = Number(prevPlayerRow.rows[0]?.current_turn_number ?? 0);
+      }
 
       const { expiredCardIds } = await activeEffectManager.cleanupExpiredEffects(
         gameId,
@@ -2255,7 +2276,7 @@ export class PlayerService {
     try {
       await client.query("BEGIN");
 
-      const { player: playerRow, currentPlayerIndex } = await lockPlayerForUserTurn(client, gameId, userId, {
+      const { player: playerRow, currentPlayerIndex, gameStatus } = await lockPlayerForUserTurn(client, gameId, userId, {
         allowedStatuses: MERCY_ACTION_STATUSES,
       });
 
@@ -2323,14 +2344,35 @@ export class PlayerService {
       if (!Number.isFinite(playerCount) || playerCount <= 0) {
         throw new Error("Game has no players");
       }
-      const nextIndex = (currentPlayerIndex + 1) % playerCount;
+      let nextIndex = (currentPlayerIndex + 1) % playerCount;
 
-      await client.query(
-        `UPDATE games
-         SET current_player_index = $1, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $2`,
-        [nextIndex, gameId]
-      );
+      // While the game is active, advance through the shared turn lifecycle so
+      // a discard ends the turn like any other: effects whose time is up expire,
+      // and a Derailment lost turn is consumed (issue #320, D14). `turnNumber`
+      // is the turn just finished (read before the increment above). That path
+      // emits the turn change itself.
+      const usesTurnLifecycle = gameStatus === "active";
+      if (usesTurnLifecycle) {
+        await PlayerService.updateCurrentPlayerIndex(
+          gameId,
+          nextIndex,
+          client,
+          currentPlayerIndex,
+          turnNumber,
+        );
+        const indexRow = await client.query(
+          "SELECT current_player_index FROM games WHERE id = $1",
+          [gameId]
+        );
+        nextIndex = Number(indexRow.rows[0]?.current_player_index ?? nextIndex);
+      } else {
+        await client.query(
+          `UPDATE games
+           SET current_player_index = $1, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $2`,
+          [nextIndex, gameId]
+        );
+      }
 
       // Resolve next player identity for response + socket events.
       const nextPlayerQuery = await client.query(
@@ -2345,10 +2387,15 @@ export class PlayerService {
 
       await client.query("COMMIT");
 
+      // Broadcast any event cards drawn while refilling the hand.
+      await PlayerService.flushEventEmissions();
+
       // Emit socket events AFTER commit.
       try {
         const { emitTurnChange, emitStatePatch } = await import("./socketService");
-        emitTurnChange(gameId, nextIndex, nextPlayerId);
+        if (!usesTurnLifecycle) {
+          emitTurnChange(gameId, nextIndex, nextPlayerId);
+        }
         await emitStatePatch(gameId, { currentPlayerIndex: nextIndex } as any);
       } catch {
         // Socket is best-effort; clients will fall back to polling.
@@ -2356,6 +2403,7 @@ export class PlayerService {
 
       return { currentPlayerIndex: nextIndex, nextPlayerId, nextPlayerName: nextPlayerName || "Next player" };
     } catch (error) {
+      PlayerService.pendingEmissions.length = 0;
       // The deck is persisted in this transaction, so ROLLBACK also restores it.
       await client.query("ROLLBACK");
       throw error;

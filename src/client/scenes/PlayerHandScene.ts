@@ -154,6 +154,11 @@ export class PlayerHandScene extends Phaser.Scene {
       this.scale.off("resize", onResize);
       this.resizeRelayoutTimer?.remove(false);
       this.resizeRelayoutTimer = null;
+      // Phaser destroys this scene's game objects when it stops, but the store
+      // outlives the scene. Left subscribed, the listener would run against a
+      // destroyed HUD and sizer on the next store change and throw inside the
+      // store's setState — breaking whatever action triggered that change.
+      this.stopActiveEffectsSubscription();
     });
   }
 
@@ -1994,13 +1999,26 @@ export class PlayerHandScene extends Phaser.Scene {
       expand: false,
     });
 
-    // Subscribe to store changes for reactive updates
+    // Subscribe to store changes for reactive updates. The store notifies on
+    // every change, so only redraw when the active effects themselves changed.
+    let shownEffects = initialEffects;
     this.unsubActiveEffects = useGameStore.subscribe((state) => {
-      if (this.activeEffectHUD) {
-        this.activeEffectHUD.updateEffects(state.activeEffects);
-        this.rootSizer?.layout?.();
-      }
+      if (state.activeEffects === shownEffects) return;
+      shownEffects = state.activeEffects;
+      // A listener that throws aborts the store update that triggered it, so
+      // never touch the UI once the scene has stopped.
+      if (!this.activeEffectHUD || !this.sys.isActive()) return;
+      this.activeEffectHUD.updateEffects(state.activeEffects);
+      this.rootSizer?.layout?.();
     });
+  }
+
+  /** Stop listening to the store for active-effect changes. */
+  private stopActiveEffectsSubscription(): void {
+    if (this.unsubActiveEffects) {
+      this.unsubActiveEffects();
+      this.unsubActiveEffects = null;
+    }
   }
 
   private async fetchActiveEffects(gameId: string): Promise<void> {
