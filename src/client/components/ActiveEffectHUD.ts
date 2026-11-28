@@ -27,6 +27,22 @@ const EFFECT_FONT_SIZE = '13px';
 /** Color for effect row text */
 const EFFECT_TEXT_COLOR = '#ffdd88';
 
+/** Longest player name shown in an effect row before it is truncated */
+const MAX_PLAYER_NAME_LENGTH = 14;
+
+/**
+ * Resolves the players an effect row refers to.
+ *
+ * Effects restored on reconnect carry only `drawingPlayerId`, so the HUD looks
+ * the name up from current game state rather than relying on the effect itself.
+ */
+export interface EffectPlayerLookup {
+  /** Display name for a player id, or undefined if the player is unknown */
+  getPlayerName(playerId: string): string | undefined;
+  /** Id of the player viewing this client, or null if not yet known */
+  getLocalPlayerId(): string | null;
+}
+
 /**
  * HUD component that displays active event effects within the PlayerHandScene infoSizer.
  *
@@ -37,9 +53,11 @@ export class ActiveEffectHUD {
   private scene: Scene;
   private sizer: any;
   private effectRows: Phaser.GameObjects.Text[] = [];
+  private playerLookup: EffectPlayerLookup | null;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, playerLookup?: EffectPlayerLookup) {
     this.scene = scene;
+    this.playerLookup = playerLookup ?? null;
     this.sizer = (scene as any).rexUI.add
       .sizer({
         orientation: 'y',
@@ -59,7 +77,7 @@ export class ActiveEffectHUD {
    * Update the displayed effects, rebuilding all rows.
    * Call this whenever activeEffects changes in the store.
    */
-  public updateEffects(effects: ActiveEffectSummary[], currentTurnNumber?: number): void {
+  public updateEffects(effects: ActiveEffectSummary[]): void {
     // Destroy existing rows
     this.effectRows.forEach((row) => row.destroy());
     this.effectRows = [];
@@ -76,7 +94,7 @@ export class ActiveEffectHUD {
     this.sizer.setVisible(true);
 
     for (const effect of effects) {
-      const row = this.createEffectRow(effect, currentTurnNumber);
+      const row = this.createEffectRow(effect);
       this.sizer.add(row, {
         proportion: 0,
         align: 'left',
@@ -88,14 +106,14 @@ export class ActiveEffectHUD {
 
   /**
    * Build a text object for a single active effect row.
-   * Format: "[icon] [label] - [duration]"
+   * Format: "[icon] [label] - [expiry]"
    */
-  private createEffectRow(effect: ActiveEffectSummary, currentTurnNumber?: number): Phaser.GameObjects.Text {
+  private createEffectRow(effect: ActiveEffectSummary): Phaser.GameObjects.Text {
     const icon = EVENT_TYPE_ICONS[effect.cardType] ?? '📋';
     const label = EVENT_TYPE_LABELS[effect.cardType] ?? effect.cardType;
-    const durationText = this.formatDuration(effect, currentTurnNumber);
+    const expiryText = this.formatExpiry(effect);
 
-    const rowText = this.scene.add.text(0, 0, `${icon} ${label} - ${durationText}`, {
+    const rowText = this.scene.add.text(0, 0, `${icon} ${label} - ${expiryText}`, {
       color: EFFECT_TEXT_COLOR,
       fontSize: EFFECT_FONT_SIZE,
       fontFamily: UI_FONT_FAMILY,
@@ -106,19 +124,29 @@ export class ActiveEffectHUD {
   }
 
   /**
-   * Format the duration label for an effect.
-   * Uses expiresAfterTurnNumber when available.
+   * Format the expiry label for an effect.
+   *
+   * Every persistent effect lasts until the end of the drawing player's next
+   * turn, so the useful information is WHO drew it, not a turn count. Falls
+   * back to "active" when the drawing player cannot be identified.
    */
-  private formatDuration(effect: ActiveEffectSummary, currentTurnNumber?: number): string {
-    if (currentTurnNumber !== undefined && currentTurnNumber !== null) {
-      const turnsLeft = effect.expiresAfterTurnNumber - currentTurnNumber;
-      if (turnsLeft <= 0) {
-        return 'expiring';
-      }
-      return turnsLeft === 1 ? '1 turn' : `${turnsLeft} turns`;
+  private formatExpiry(effect: ActiveEffectSummary): string {
+    if (effect.drawingPlayerId && effect.drawingPlayerId === this.playerLookup?.getLocalPlayerId()) {
+      return 'until end of your next turn';
     }
-    // Fallback: just show "active" when we don't have a current turn number
-    return 'active';
+    const name = this.playerLookup?.getPlayerName(effect.drawingPlayerId) ?? effect.drawingPlayerName;
+    if (!name) {
+      return 'active';
+    }
+    return `until end of ${this.truncateName(name)}'s next turn`;
+  }
+
+  /** Shorten long player names so a row cannot outgrow the info panel. */
+  private truncateName(name: string): string {
+    if (name.length <= MAX_PLAYER_NAME_LENGTH) {
+      return name;
+    }
+    return `${name.slice(0, MAX_PLAYER_NAME_LENGTH - 1)}…`;
   }
 
   /**
