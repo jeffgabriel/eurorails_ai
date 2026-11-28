@@ -7,11 +7,12 @@
  * bots (`PlayerService.buildTrackForPlayer`) go through it, so neither can
  * submit a cost, skip a rule, or misreport the track that already exists.
  *
- * Out of scope here: city entry limits (medium 3 players, small 2) and
- * ferry-line limits.
+ * Out of scope here: how many players may enter a city (medium 3, small 2)
+ * and ferry-line limits.
  */
 
 import { TURN_BUILD_BUDGET } from "../../shared/constants/gameRules";
+import { MAX_SECTIONS_PER_PLAYER_AT_CITY } from "../../shared/services/cityEntryLimits";
 import { getFerryEdges, getMajorCityLookup, isIntraCityEdge } from "../../shared/services/majorCityGroups";
 import {
   computeSegmentBuildCost,
@@ -51,6 +52,8 @@ export enum TrackBuildErrorCode {
   NoSegmentToUndo = 10,
   /** A train was upgraded or crossgraded this turn; a purchase replaces building. */
   TrainPurchasedThisTurn = 11,
+  /** The player would have more than three sections at a small or medium city. */
+  CitySectionLimit = 12,
 }
 
 const MALFORMED_REQUEST_CODES: ReadonlySet<TrackBuildErrorCode> = new Set([
@@ -298,7 +301,9 @@ function toSegmentEnd(point: GridPointData): TrackSegment["from"] {
  *    is the milepost being built to and paid for;
  * 6. at most {@link MAJOR_CITY_SECTIONS_PER_TURN} sections leave one major
  *    city milepost per turn;
- * 7. the cost comes from the shared cost module; a ferry line is paid for
+ * 7. the player ends up with at most {@link MAX_SECTIONS_PER_PLAYER_AT_CITY}
+ *    sections at any small or medium city, counting track they already have;
+ * 8. the cost comes from the shared cost module; a ferry line is paid for
  *    once, on the player's first connection to either of its ports.
  * Then the turn total must fit the build budget and the player's cash.
  *
@@ -318,10 +323,17 @@ export function planTrackBuild(input: TrackBuildPlanInput): TrackBuildPlan {
 
   const ownNodes = new Set<string>();
   const occupiedEdges = new Set<string>();
+  /** Milepost key -> how many of the player's sections end there. */
+  const ownSectionCounts = new Map<string, number>();
+  const countSectionAt = (key: string): void => {
+    ownSectionCounts.set(key, (ownSectionCounts.get(key) ?? 0) + 1);
+  };
   for (const segment of input.ownSegments) {
     ownNodes.add(coordKey(segment.from));
     ownNodes.add(coordKey(segment.to));
     occupiedEdges.add(edgeKey(segment.from, segment.to));
+    countSectionAt(coordKey(segment.from));
+    countSectionAt(coordKey(segment.to));
   }
   for (const segment of input.otherPlayersSegments) {
     occupiedEdges.add(edgeKey(segment.from, segment.to));
@@ -412,6 +424,17 @@ export function planTrackBuild(input: TrackBuildPlanInput): TrackBuildPlan {
       majorCityStartCounts.set(majorCityStart, count);
     }
 
+    for (const [endKey, endPoint] of [[fromKey, fromPoint], [toKey, toPoint]] as const) {
+      const isLimitedCity =
+        endPoint.terrain === TerrainType.SmallCity || endPoint.terrain === TerrainType.MediumCity;
+      if (isLimitedCity && (ownSectionCounts.get(endKey) ?? 0) >= MAX_SECTIONS_PER_PLAYER_AT_CITY) {
+        throw new TrackBuildError(
+          TrackBuildErrorCode.CitySectionLimit,
+          `No more than ${MAX_SECTIONS_PER_PLAYER_AT_CITY} track sections may be built to the city at (${endKey})`,
+        );
+      }
+    }
+
     const segmentCost = computeSegmentBuildCost(fromPoint, toPoint, costContext);
     cost += segmentCost;
     segments.push({
@@ -422,6 +445,8 @@ export function planTrackBuild(input: TrackBuildPlanInput): TrackBuildPlan {
     ownNodes.add(fromKey);
     ownNodes.add(toKey);
     occupiedEdges.add(key);
+    countSectionAt(fromKey);
+    countSectionAt(toKey);
   }
 
   if (input.turnSpent + cost > TURN_BUILD_BUDGET) {

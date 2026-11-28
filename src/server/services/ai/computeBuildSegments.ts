@@ -22,6 +22,10 @@ import {
 import { getMajorCityLookup, getMajorCityGroups, getFerryEdges, isIntraCityEdge } from '../../../shared/services/majorCityGroups';
 import { getWaterCrossingExtraCost } from '../../../shared/config/waterCrossings';
 import {
+  countSectionsAtMilepost,
+  MAX_SECTIONS_PER_PLAYER_AT_CITY,
+} from '../../../shared/services/cityEntryLimits';
+import {
   computeSegmentBuildCost,
   createBuilderTrackIndex,
   FerryChargeMode,
@@ -328,6 +332,13 @@ export function computeBuildSegments(
     builtEdges.add(`${b}-${a}`);
   }
 
+  // The bot's sections at a milepost, for the three-per-city limit.
+  const ownSegmentsForLimit = [...existingSegments, ...(knownSegments ?? [])];
+  const ownSectionsAt = (point: { row: number; col: number }): number =>
+    countSectionsAtMilepost(ownSegmentsForLimit, point);
+  const isSectionLimitedCity = (terrain: TerrainType): boolean =>
+    terrain === TerrainType.SmallCity || terrain === TerrainType.MediumCity;
+
   // Also track which positions are already on the player's network
   const onNetwork = new Set<string>();
   for (const src of sources) {
@@ -527,6 +538,29 @@ export function computeBuildSegments(
             }
           }
           continue;
+        }
+
+        // City section limit (issue #320, D17): a new section may not be the
+        // bot's fourth at a small or medium city. At the city being left, the
+        // section this path arrived on counts too when it is new track.
+        if (isSectionLimitedCity(nbData.terrain) &&
+            ownSectionsAt(nb) >= MAX_SECTIONS_PER_PLAYER_AT_CITY) {
+          continue;
+        }
+        const currentData = grid.get(currentKey);
+        if (currentData && isSectionLimitedCity(currentData.terrain)) {
+          const previous = current.path.length >= 2 ? current.path[current.path.length - 2] : null;
+          const previousKey = previous ? makeKey(previous.row, previous.col) : null;
+          const arrivedOnNewTrack =
+            previousKey !== null &&
+            !builtEdges.has(`${previousKey}-${currentKey}`) &&
+            !isIntraCityEdge(previousKey, currentKey, majorCityLookup) &&
+            !(ferryAdjacency.get(previousKey) ?? []).some(
+              (partner) => partner.row === current.row && partner.col === current.col,
+            );
+          if (ownSectionsAt(current) + (arrivedOnNewTrack ? 1 : 0) >= MAX_SECTIONS_PER_PLAYER_AT_CITY) {
+            continue;
+          }
         }
 
         // Proximity penalty: if this neighbor is near existing track but not ON

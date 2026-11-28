@@ -9,7 +9,12 @@ import {
     SegmentCostContext,
     SegmentCostFerry,
     TrackCostCoord,
+    TrackCostSegment,
 } from '../../shared/services/trackBuildCost';
+import {
+    countSectionsAtMilepost,
+    MAX_SECTIONS_PER_PLAYER_AT_CITY,
+} from '../../shared/services/cityEntryLimits';
 import { getMajorCityLookup } from '../../shared/services/majorCityGroups';
 import { diag } from '../utils/deviceDiagnostics';
 
@@ -773,6 +778,25 @@ export class TrackDrawingManager {
                 diag.log('draw', 'click', { ...diagBase, result: 'invalidCost', totalPathCost });
                 return;
             }
+
+            // The whole path must respect the three-sections-per-city limit: a path
+            // that runs through a city adds two sections there.
+            const pendingSections: TrackCostSegment[] = [];
+            for (let i = 0; i < this.previewPath.length - 1; i++) {
+                const fromPoint = this.previewPath[i];
+                const toPoint = this.previewPath[i + 1];
+                if (this.isSegmentInNetwork(fromPoint, toPoint, playerTrackState)) {
+                    continue;
+                }
+                if (this.exceedsCitySectionLimit(fromPoint, toPoint, playerTrackState, pendingSections)) {
+                    diag.log('draw', 'click', { ...diagBase, result: 'citySectionLimit' });
+                    this.showDrawingHint(
+                        `You may build at most ${MAX_SECTIONS_PER_PLAYER_AT_CITY} track sections to a small or medium city`,
+                    );
+                    return;
+                }
+                pendingSections.push({ from: fromPoint, to: toPoint });
+            }
             this.clearStartGlow();
             diag.log('draw', 'click', {
                 ...diagBase,
@@ -1373,6 +1397,12 @@ export class TrackDrawingManager {
                     continue;
                 }
 
+                // No more than three of a player's sections at a small or medium city
+                if (!this.isSegmentInNetwork(currentPoint, neighbor, playerTrackState) &&
+                    this.exceedsCitySectionLimit(currentPoint, neighbor, playerTrackState)) {
+                    continue;
+                }
+
                 // Calculate the base cost for a segment
                 let segmentCost = 0;
                 if (!(isCurrentInNetwork && isNeighborInNetwork) && 
@@ -1514,6 +1544,39 @@ export class TrackDrawingManager {
                     return true;
                 }
             }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the milepost is a small or medium city. Dublin and Belfast carry
+     * ferry-port terrain on the client, so the city data is read first.
+     */
+    private isSectionLimitedCity(point: GridPoint): boolean {
+        const type = point.city?.type ?? point.terrain;
+        return type === TerrainType.SmallCity || type === TerrainType.MediumCity;
+    }
+
+    /**
+     * Whether a new section between the two mileposts would give the current
+     * player more than three sections at a small or medium city. Counts the
+     * player's saved track, the sections drawn this session, and `pending`
+     * (sections earlier in the path being committed). The server enforces the
+     * same rule; this keeps the player from drawing track it will refuse.
+     */
+    private exceedsCitySectionLimit(
+        from: GridPoint,
+        to: GridPoint,
+        trackState: PlayerTrackState | undefined,
+        pending: readonly TrackCostSegment[] = [],
+    ): boolean {
+        for (const end of [from, to]) {
+            if (!this.isSectionLimitedCity(end)) continue;
+            const sections =
+                countSectionsAtMilepost(trackState?.segments ?? [], end) +
+                countSectionsAtMilepost(this.currentSegments, end) +
+                countSectionsAtMilepost(pending, end);
+            if (sections >= MAX_SECTIONS_PER_PLAYER_AT_CITY) return true;
         }
         return false;
     }

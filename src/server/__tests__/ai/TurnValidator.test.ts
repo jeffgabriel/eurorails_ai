@@ -267,6 +267,106 @@ describe('TurnValidator', () => {
     });
   });
 
+  describe('CITY_SECTION_LIMIT (#320)', () => {
+    const gate = (plan: TurnPlan, snapshot: WorldSnapshot) =>
+      TurnValidator.validate(plan, makeContext(), snapshot).hardGates.find(g => g.gate === 'CITY_SECTION_LIMIT');
+
+    for (const terrain of [TerrainType.SmallCity, TerrainType.MediumCity]) {
+      it(`should reject a fourth section at a ${TerrainType[terrain]} the bot already reaches three times`, () => {
+        const snapshot = makeSnapshot();
+        snapshot.bot.existingSegments = [
+          makeSegment(10, 10, 10, 11, 1, terrain),
+          makeSegment(9, 10, 10, 11, 1, terrain),
+          makeSegment(9, 11, 10, 11, 1, terrain),
+        ];
+        const plan: TurnPlan = {
+          type: AIActionType.BuildTrack,
+          segments: [makeSegment(10, 12, 10, 11, 3, terrain)],
+        };
+
+        const result = gate(plan, snapshot);
+        expect(result?.passed).toBe(false);
+        expect(result?.detail).toContain('(10,11)');
+      });
+
+      it(`should allow a third section at a ${TerrainType[terrain]}`, () => {
+        const snapshot = makeSnapshot();
+        snapshot.bot.existingSegments = [
+          makeSegment(10, 10, 10, 11, 1, terrain),
+          makeSegment(9, 10, 10, 11, 1, terrain),
+        ];
+        const plan: TurnPlan = {
+          type: AIActionType.BuildTrack,
+          segments: [makeSegment(10, 12, 10, 11, 3, terrain)],
+        };
+
+        expect(gate(plan, snapshot)?.passed).toBe(true);
+      });
+    }
+
+    it('should count sections earlier in the same plan', () => {
+      const snapshot = makeSnapshot();
+      snapshot.bot.existingSegments = [
+        makeSegment(10, 10, 10, 11, 1, TerrainType.SmallCity),
+        makeSegment(9, 10, 10, 11, 1, TerrainType.SmallCity),
+      ];
+      const plan: TurnPlan = {
+        type: AIActionType.BuildTrack,
+        segments: [
+          makeSegment(9, 11, 10, 11, 3, TerrainType.SmallCity),
+          makeSegment(10, 12, 10, 11, 3, TerrainType.SmallCity),
+        ],
+      };
+
+      expect(gate(plan, snapshot)?.passed).toBe(false);
+    });
+
+    it('should count a section that leaves the city', () => {
+      const snapshot = makeSnapshot();
+      snapshot.bot.existingSegments = [
+        makeSegment(10, 10, 10, 11, 1, TerrainType.SmallCity),
+        makeSegment(9, 10, 10, 11, 1, TerrainType.SmallCity),
+        makeSegment(9, 11, 10, 11, 1, TerrainType.SmallCity),
+      ];
+      const leaving = makeSegment(10, 11, 10, 12, 1, TerrainType.Clear);
+      leaving.from.terrain = TerrainType.SmallCity;
+      const plan: TurnPlan = { type: AIActionType.BuildTrack, segments: [leaving] };
+
+      expect(gate(plan, snapshot)?.passed).toBe(false);
+    });
+
+    it('should not count other players\' sections or limit a major city', () => {
+      const snapshot = makeSnapshot();
+      snapshot.allPlayerTracks = [
+        {
+          playerId: 'p1',
+          segments: [
+            makeSegment(10, 10, 10, 11, 1, TerrainType.SmallCity),
+            makeSegment(9, 10, 10, 11, 1, TerrainType.SmallCity),
+            makeSegment(9, 11, 10, 11, 1, TerrainType.SmallCity),
+          ],
+        },
+      ];
+      const intoSmallCity: TurnPlan = {
+        type: AIActionType.BuildTrack,
+        segments: [makeSegment(10, 12, 10, 11, 3, TerrainType.SmallCity)],
+      };
+      expect(gate(intoSmallCity, snapshot)?.passed).toBe(true);
+
+      const majorSnapshot = makeSnapshot();
+      majorSnapshot.bot.existingSegments = [
+        makeSegment(10, 10, 10, 11, 5, TerrainType.MajorCity),
+        makeSegment(9, 10, 10, 11, 5, TerrainType.MajorCity),
+        makeSegment(9, 11, 10, 11, 5, TerrainType.MajorCity),
+      ];
+      const intoMajorCity: TurnPlan = {
+        type: AIActionType.BuildTrack,
+        segments: [makeSegment(10, 12, 10, 11, 5, TerrainType.MajorCity)],
+      };
+      expect(gate(intoMajorCity, majorSnapshot)?.passed).toBe(true);
+    });
+  });
+
   describe('CITY_ENTRY_LIMIT', () => {
     it('should reject building into small city at 2-player limit', () => {
       const snapshot = makeSnapshot();
@@ -780,7 +880,7 @@ describe('TurnValidator', () => {
       const result = TurnValidator.validate(plan, makeContext(), makeSnapshot());
       expect(result.valid).toBe(true);
       expect(result.violation).toBeUndefined();
-      expect(result.hardGates).toHaveLength(8);
+      expect(result.hardGates).toHaveLength(9);
       expect(result.hardGates.every(g => g.passed)).toBe(true);
     });
 

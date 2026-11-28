@@ -19,6 +19,7 @@ import {
   TrackSegment,
   TerrainType,
 } from '../../../../shared/types/GameTypes';
+import { MAX_SECTIONS_PER_PLAYER_AT_CITY } from '../../../../shared/services/cityEntryLimits';
 import {
   computeSegmentBuildCost,
   FerryChargeMode,
@@ -281,6 +282,19 @@ export function findBuildPath(
   const existingNodes = new Set(existingTrackIndex);
   existingNodes.add(fromKey);
 
+  // City section limit (issue #320, D17): no more than three of the bot's
+  // sections at a small or medium city.
+  const hasExistingEdge = (aKey: string, bKey: string): boolean =>
+    existingEdges.has(`${aKey}-${bKey}`) || existingEdges.has(`${bKey}-${aKey}`);
+  const isSectionLimitedCity = (terrain: TerrainType): boolean =>
+    terrain === TerrainType.SmallCity || terrain === TerrainType.MediumCity;
+  const existingSectionsAt = (row: number, col: number): number => {
+    const key = makeKey(row, col);
+    return getHexNeighbors(row, col).filter(
+      (n): boolean => hasExistingEdge(key, makeKey(n.row, n.col)),
+    ).length;
+  };
+
   const heap = new MinHeap();
   const minCost = new Map<string, number>();
   heap.push({ row: from.row, col: from.col, cost: 0, path: [{ row: from.row, col: from.col }] });
@@ -353,6 +367,26 @@ export function findBuildPath(
       // Fresh terrain: terrain cost + water surcharge
       const terrainCost = ferryPortCosts.get(nbKey) ?? getTerrainCost(nbData.terrain);
       if (terrainCost === Infinity) continue; // water — impassable
+
+      // A new section may not be the fourth at a small or medium city. At the
+      // city being left, the section this path arrived on counts when it is new.
+      if (isSectionLimitedCity(nbData.terrain) &&
+          existingSectionsAt(nb.row, nb.col) >= MAX_SECTIONS_PER_PLAYER_AT_CITY) {
+        continue;
+      }
+      const currentData = grid.get(currentKey);
+      if (currentData && isSectionLimitedCity(currentData.terrain)) {
+        const previous = current.path.length >= 2 ? current.path[current.path.length - 2] : null;
+        const previousKey = previous ? makeKey(previous.row, previous.col) : null;
+        const arrivedOnNewTrack =
+          previousKey !== null &&
+          !hasExistingEdge(previousKey, currentKey) &&
+          !(ferryAdjacency.get(previousKey) ?? []).some(
+            (partner): boolean => partner.row === current.row && partner.col === current.col,
+          );
+        const sections = existingSectionsAt(current.row, current.col) + (arrivedOnNewTrack ? 1 : 0);
+        if (sections >= MAX_SECTIONS_PER_PLAYER_AT_CITY) continue;
+      }
 
       // Optional parallel-build proximity penalty (JIRA-236):
       // Apply PARALLEL_COST_MULTIPLIER when building near existing track, but
