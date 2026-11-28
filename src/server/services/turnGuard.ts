@@ -107,6 +107,31 @@ export async function lockPlayerForUserTurn(
   userId: string,
   opts: TurnGuardOptions = {},
 ): Promise<TurnGuardResult> {
+  return lockPlayerForTurn(client, gameId, "user_id", userId, opts);
+}
+
+/**
+ * `lockPlayerForUserTurn` for server-initiated actions that have a player id
+ * and no user token (the auto-run timer). Same locks, same checks.
+ *
+ * @throws TurnGuardError when any check fails.
+ */
+export async function lockPlayerForPlayerTurn(
+  client: PoolClient,
+  gameId: string,
+  playerId: string,
+  opts: TurnGuardOptions = {},
+): Promise<TurnGuardResult> {
+  return lockPlayerForTurn(client, gameId, "id", playerId, opts);
+}
+
+async function lockPlayerForTurn(
+  client: PoolClient,
+  gameId: string,
+  idColumn: "user_id" | "id",
+  idValue: string,
+  opts: TurnGuardOptions,
+): Promise<TurnGuardResult> {
   const allowedStatuses = opts.allowedStatuses ?? DEFAULT_ALLOWED_STATUSES;
 
   const playerResult = await client.query(
@@ -114,10 +139,10 @@ export async function lockPlayerForUserTurn(
             current_turn_number as "turnNumber", train_type as "trainType",
             position_row, position_col, position_x, position_y
      FROM players
-     WHERE game_id = $1 AND user_id = $2 AND is_deleted = false
+     WHERE game_id = $1 AND ${idColumn} = $2 AND is_deleted = false
      LIMIT 1
      FOR UPDATE`,
-    [gameId, userId],
+    [gameId, idValue],
   );
   if (playerResult.rows.length === 0) {
     throw new TurnGuardError(TurnGuardErrorCode.NotAMember, "Player not found in game");

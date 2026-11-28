@@ -22,7 +22,12 @@ import {
 } from "./restrictionPredicates";
 import { cleanupGameState } from "./gameCleanupService";
 import { resolveTrainPlacement, TrainPlacement, TrainPlacementError, TrainPlacementErrorCode } from "./trainPlacement";
-import { lockPlayerForUserTurn } from "./turnGuard";
+import {
+  lockPlayerForPlayerTurn,
+  lockPlayerForUserTurn,
+  TurnGuardOptions,
+  TurnGuardResult,
+} from "./turnGuard";
 import {
   MovementBudgetState,
   MovementEventRules,
@@ -155,6 +160,9 @@ interface TurnAdvance {
   /** Cards whose effects expired when the previous player's turn ended. */
   expiredCardIds: number[];
 }
+
+/** A turn can be ended during play and during the two opening build rounds. */
+const END_TURN_GUARD_OPTIONS: TurnGuardOptions = { allowedStatuses: ["active", "initialBuild"] };
 
 export class PlayerService {
   /**
@@ -1005,6 +1013,35 @@ export class PlayerService {
     gameId: string,
     userId: string,
   ): Promise<{ playerId: string; turnNumber: number; currentPlayerIndex: number }> {
+    return PlayerService.endTurnWithGuard(gameId, (client) =>
+      lockPlayerForUserTurn(client, gameId, userId, END_TURN_GUARD_OPTIONS),
+    );
+  }
+
+  /**
+   * End a human player's turn on the server's initiative (the auto-run timer,
+   * issue #336). Identical to `endTurnForUser` — same transaction, same
+   * bookkeeping — except the player is named by id instead of by user token.
+   *
+   * Not for bots: they do their bookkeeping at the START of their turn and
+   * advance with `advanceTurn`; ending a bot turn here would count it twice.
+   *
+   * @throws TurnGuardError when it is no longer that player's turn.
+   */
+  static async endTurnForPlayer(
+    gameId: string,
+    playerId: string,
+  ): Promise<{ playerId: string; turnNumber: number; currentPlayerIndex: number }> {
+    return PlayerService.endTurnWithGuard(gameId, (client) =>
+      lockPlayerForPlayerTurn(client, gameId, playerId, END_TURN_GUARD_OPTIONS),
+    );
+  }
+
+  /** Shared body of `endTurnForUser` / `endTurnForPlayer`; `guard` locks the rows. */
+  private static async endTurnWithGuard(
+    gameId: string,
+    guard: (client: PoolClient) => Promise<TurnGuardResult>,
+  ): Promise<{ playerId: string; turnNumber: number; currentPlayerIndex: number }> {
     const client = await db.connect();
     let playerId: string;
     let turnNumber: number;
@@ -1013,12 +1050,7 @@ export class PlayerService {
     try {
       await client.query("BEGIN");
 
-      const { player, currentPlayerIndex, gameStatus } = await lockPlayerForUserTurn(
-        client,
-        gameId,
-        userId,
-        { allowedStatuses: ["active", "initialBuild"] },
-      );
+      const { player, currentPlayerIndex, gameStatus } = await guard(client);
       playerId = player.id;
 
       await PlayerService.settleTurnBuildCost(client, gameId, playerId);
