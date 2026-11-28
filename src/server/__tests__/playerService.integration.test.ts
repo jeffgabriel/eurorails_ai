@@ -12,6 +12,7 @@ import { loadGridPoints } from '../services/MapTopology';
 import { isCityMilepostOf } from '../services/trainMovement';
 import { activeEffectManager } from '../services/ActiveEffectManager';
 import { EventCardType, PerPlayerEffect } from '../../shared/types/EventCard';
+import { buildTestPlayer, createTestPlayer, createTestUser, seedPlayerTrack } from './fixtures/playerFixtures';
 
 // Force Jest to run this test file serially
 export const test = { concurrent: false };
@@ -73,21 +74,7 @@ describe('PlayerService Integration Tests', () => {
 
     describe('Player Operations', () => {
         it('should create a new player', async () => {
-            const player = {
-                id: uuidv4(),
-                name: 'Test Player',
-                color: '#FF0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
+            const player = buildTestPlayer({ name: 'Test Player', color: '#FF0000' });
             await PlayerService.createPlayer(gameId, player);
             const result = await db.query('SELECT * FROM players WHERE id = $1', [player.id]);
             expect(result.rows.length).toBe(1);
@@ -95,58 +82,16 @@ describe('PlayerService Integration Tests', () => {
         });
 
         it('should prevent duplicate colors in the same game', async () => {
-            const player1 = {
-                id: uuidv4(),
-                name: 'Player 1',
-                color: '#FF0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
+            const player1 = buildTestPlayer({ name: 'Player 1', color: '#FF0000' });
             await PlayerService.createPlayer(gameId, player1);
 
-            const player2 = {
-                id: uuidv4(),
-                name: 'Player 2',
-                color: '#FF0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
+            const player2 = buildTestPlayer({ name: 'Player 2', color: '#FF0000' });
             await expect(PlayerService.createPlayer(gameId, player2))
                 .rejects.toThrow('Color already taken by another player');
         });
 
         it('should validate color format', async () => {
-            const player = {
-                id: uuidv4(),
-                name: 'Test Player',
-                color: 'invalid-color',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
+            const player = buildTestPlayer({ name: 'Test Player', color: 'invalid-color' });
             await expect(PlayerService.createPlayer(gameId, player))
                 .rejects.toThrow('Invalid color format');
         });
@@ -156,51 +101,22 @@ describe('PlayerService Integration Tests', () => {
         it('charges ECU 4M per distinct opponent per turn and supports undo reversal', async () => {
             const user1 = uuidv4();
             const user2 = uuidv4();
-            await runQuery(async (client) => {
-                await client.query(
-                    `INSERT INTO users (id, username, email, password_hash)
-                     VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)`,
-                    [
-                        user1, 'u1', 'u1@example.com', 'hash',
-                        user2, 'u2', 'u2@example.com', 'hash'
-                    ]
-                );
-            });
-
             const p1Id = uuidv4();
             const p2Id = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: p1Id,
                 userId: user1,
                 name: 'P1',
                 color: '#ff0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 1000, col: 1000 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[],
-                },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
+                position: { row: 1000, col: 1000 },
+            });
+            await createTestPlayer(gameId, {
                 id: p2Id,
                 userId: user2,
                 name: 'P2',
                 color: '#00ff00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 1000, col: 1003 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[],
-                },
-                hand: []
-            } as any);
+                position: { row: 1000, col: 1003 },
+            });
 
             // Track graph (use out-of-map coordinates to avoid accidental major-city public edges):
             // P1 owns 1000,1000-1000,1001; P2 owns 1000,1001-1000,1002 and 1000,1002-1000,1003
@@ -299,31 +215,14 @@ describe('PlayerService Integration Tests', () => {
 
         it('getPlayers returns the latest movementHistory by timestamps (not UUID ordering)', async () => {
             const userId = uuidv4();
-            await runQuery(async (client) => {
-                await client.query(
-                    `INSERT INTO users (id, username, email, password_hash)
-                     VALUES ($1, $2, $3, $4)`,
-                    [userId, 'mh_user', 'mh_user@example.com', 'hash']
-                );
-            });
-
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'MH',
                 color: '#ff0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 1, col: 1 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[],
-                },
-                hand: []
-            } as any);
+                position: { row: 1, col: 1 },
+            });
 
             const olderId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
             const newerId = '00000000-0000-0000-0000-000000000000';
@@ -359,51 +258,23 @@ describe('PlayerService Integration Tests', () => {
         it('rejects move when payer cannot afford new track-usage fees', async () => {
             const user1 = uuidv4();
             const user2 = uuidv4();
-            await runQuery(async (client) => {
-                await client.query(
-                    `INSERT INTO users (id, username, email, password_hash)
-                     VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)`,
-                    [
-                        user1, 'u1b', 'u1b@example.com', 'hash',
-                        user2, 'u2b', 'u2b@example.com', 'hash'
-                    ]
-                );
-            });
-
             const p1Id = uuidv4();
             const p2Id = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: p1Id,
                 userId: user1,
                 name: 'P1',
                 color: '#ff0000',
                 money: 3,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 1000, col: 1000 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[],
-                },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
+                position: { row: 1000, col: 1000 },
+            });
+            await createTestPlayer(gameId, {
                 id: p2Id,
                 userId: user2,
                 name: 'P2',
                 color: '#00ff00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 1000, col: 1002 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[],
-                },
-                hand: []
-            } as any);
+                position: { row: 1000, col: 1002 },
+            });
 
             await TrackService.saveTrackState(gameId, p1Id, {
                 playerId: p1Id,
@@ -446,27 +317,7 @@ describe('PlayerService Integration Tests', () => {
         it('should allow Freight -> FastFreight upgrade for 20M when no track spent this turn', async () => {
             const playerId = uuidv4();
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
-            const player = {
-                id: playerId,
-                userId,
-                name: 'Upgrader',
-                color: '#FF0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'Upgrader', color: '#FF0000' });
 
             const updated = await PlayerService.purchaseTrainType(
                 gameId,
@@ -482,34 +333,10 @@ describe('PlayerService Integration Tests', () => {
         it('should block upgrade if turn_build_cost > 0', async () => {
             const playerId = uuidv4();
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
-            const player = {
-                id: playerId,
-                userId,
-                name: 'Blocked',
-                color: '#00FF00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'Blocked', color: '#00FF00' });
 
             // Simulate track spend this turn
-            await db.query(
-                `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-                 VALUES ($1, $2, $3, $4, $5, NOW())`,
-                [gameId, playerId, JSON.stringify([]), 0, 1]
-            );
+            await seedPlayerTrack(gameId, playerId, { turnBuildCost: 1, lastBuildTimestamp: 'now' });
 
             await expect(
                 PlayerService.purchaseTrainType(gameId, userId, 'upgrade', TrainType.FastFreight)
@@ -519,33 +346,16 @@ describe('PlayerService Integration Tests', () => {
         it('should block crossgrade after any track was built this turn', async () => {
             const playerId = uuidv4();
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
-            const player = {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'Crossgrader',
                 color: '#0000FF',
-                money: 50,
                 trainType: TrainType.FastFreight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 12,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+                remainingMovement: 12,
+            });
 
-            await db.query(
-                `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-                 VALUES ($1, $2, $3, $4, $5, NOW())`,
-                [gameId, playerId, JSON.stringify([]), 0, 12]
-            );
+            await seedPlayerTrack(gameId, playerId, { turnBuildCost: 12, lastBuildTimestamp: 'now' });
 
             await expect(
                 PlayerService.purchaseTrainType(gameId, userId, 'crossgrade', TrainType.HeavyFreight)
@@ -555,33 +365,15 @@ describe('PlayerService Integration Tests', () => {
         it('should block crossgrade if turn_build_cost > 15', async () => {
             const playerId = uuidv4();
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
-            const player = {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'CrossgradeBlocked',
                 color: '#000000',
-                money: 50,
                 trainType: TrainType.HeavyFreight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+            });
 
-            await db.query(
-                `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-                 VALUES ($1, $2, $3, $4, $5, NOW())`,
-                [gameId, playerId, JSON.stringify([]), 0, 16]
-            );
+            await seedPlayerTrack(gameId, playerId, { turnBuildCost: 16, lastBuildTimestamp: 'now' });
 
             await expect(
                 PlayerService.purchaseTrainType(gameId, userId, 'crossgrade', TrainType.FastFreight)
@@ -591,27 +383,14 @@ describe('PlayerService Integration Tests', () => {
         it('should block crossgrade if current loads exceed target capacity', async () => {
             const playerId = uuidv4();
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
-            const player = {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'OverCapacity',
                 color: '#8B4513',
-                money: 50,
                 trainType: TrainType.HeavyFreight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [LoadType.Wheat, LoadType.Coal, LoadType.Oil] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+                loads: [LoadType.Wheat, LoadType.Coal, LoadType.Oil],
+            });
 
             // Crossgrade heavy -> fast would reduce capacity to 2, but player has 3 loads.
             await expect(
@@ -634,29 +413,9 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            const player = {
-                id: playerId,
-                userId,
-                name: 'Deliverer',
-                color: '#123456',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'Deliverer', color: '#123456' });
 
             const playerRow = await db.query('SELECT hand FROM players WHERE id = $1', [playerId]);
             const cardId: number = playerRow.rows[0].hand[0];
@@ -713,29 +472,9 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            const player = {
-                id: playerId,
-                userId,
-                name: 'UndoDeliverer',
-                color: '#654321',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'UndoDeliverer', color: '#654321' });
 
             const playerRow = await db.query('SELECT hand FROM players WHERE id = $1', [playerId]);
             const cardId: number = playerRow.rows[0].hand[0];
@@ -785,29 +524,15 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            const player = {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'UndoDebtDeliverer',
                 color: '#111111',
                 money: 100,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: {x: 0, y: 0, row: 0, col: 0},
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            };
-            await PlayerService.createPlayer(gameId, player as any);
+            });
 
             const playerRow = await db.query('SELECT hand FROM players WHERE id = $1', [playerId]);
             const cardId: number = playerRow.rows[0].hand[0];
@@ -873,51 +598,13 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
 
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'Discarder',
-                color: '#AA0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'Discarder', color: '#AA0000' });
 
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'Other',
-                color: '#00AA00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'Other', color: '#00AA00' });
 
             const beforeDeck = DemandDeckService.getInstanceForGame(gameId).getDeckState();
             const beforePlayerRow = await db.query('SELECT hand, current_turn_number FROM players WHERE id = $1', [playerId1]);
@@ -953,39 +640,11 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'P1',
-                color: '#111111',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'P2',
-                color: '#222222',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'P1', color: '#111111' });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'P2', color: '#222222' });
 
             // Force current player index to 1 (P2's turn)
             await db.query('UPDATE games SET current_player_index = 1 WHERE id = $1', [gameId]);
@@ -1000,46 +659,14 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'P1',
-                color: '#111111',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'P2',
-                color: '#222222',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'P1', color: '#111111' });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'P2', color: '#222222' });
 
             // Simulate track spend this turn for P1
-            await db.query(
-                `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-                 VALUES ($1, $2, $3, $4, $5, NOW())`,
-                [gameId, playerId1, JSON.stringify([]), 0, 1]
-            );
+            await seedPlayerTrack(gameId, playerId1, { turnBuildCost: 1, lastBuildTimestamp: 'now' });
 
             await expect(
                 PlayerService.discardHandForUser(gameId, userId1)
@@ -1051,39 +678,11 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'P1',
-                color: '#111111',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'P2',
-                color: '#222222',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'P1', color: '#111111' });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'P2', color: '#222222' });
 
             const row = await db.query('SELECT current_turn_number FROM players WHERE id = $1', [playerId1]);
             const turnNumber: number = row.rows[0].current_turn_number;
@@ -1103,28 +702,16 @@ describe('PlayerService Integration Tests', () => {
     describe('Movement state persistence', () => {
         it('should load movement history for current turn only, not previous turns', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'MovementTester',
                 color: '#FF0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 2, // Current turn is 2
-                trainState: {
-                    position: { x: 100, y: 100, row: 5, col: 5 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+                turnNumber: 2,
+                position: { x: 100, y: 100, row: 5, col: 5 },
+            });
 
             // Insert movement history for turn 1 (previous turn)
             await db.query(
@@ -1157,28 +744,15 @@ describe('PlayerService Integration Tests', () => {
 
         it('should calculate remainingMovement from movement history costs', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'MovementCalc',
                 color: '#00FF00',
-                money: 50,
-                trainType: TrainType.Freight, // 9 movement points max
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 100, y: 100, row: 5, col: 5 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+                position: { x: 100, y: 100, row: 5, col: 5 },
+            });
 
             // Insert movement history with costs totaling 5 movement points
             await db.query(
@@ -1200,28 +774,17 @@ describe('PlayerService Integration Tests', () => {
 
         it('should return full movement when no movement history exists for current turn', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'NoMovement',
                 color: '#0000FF',
-                money: 50,
-                trainType: TrainType.FastFreight, // 12 movement points max
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 100, y: 100, row: 5, col: 5 },
-                    movementHistory: [],
-                    remainingMovement: 12,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+                trainType: TrainType.FastFreight,
+                position: { x: 100, y: 100, row: 5, col: 5 },
+                remainingMovement: 12,
+            });
 
             // No movement history inserted - should have full movement
 
@@ -1234,28 +797,16 @@ describe('PlayerService Integration Tests', () => {
 
         it('should not count previous turn movement against current turn remaining movement', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: playerId,
                 userId,
                 name: 'TurnBoundary',
                 color: '#FF00FF',
-                money: 50,
-                trainType: TrainType.Freight, // 9 movement points max
-                turnNumber: 3, // Current turn is 3
-                trainState: {
-                    position: { x: 100, y: 100, row: 5, col: 5 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+                turnNumber: 3,
+                position: { x: 100, y: 100, row: 5, col: 5 },
+            });
 
             // Insert movement history for previous turns (should be ignored)
             await db.query(
@@ -1298,49 +849,20 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
+            await createTestPlayer(gameId, {
                 id: playerId1,
                 userId: userId1,
                 name: 'Restarter',
                 color: '#AA0000',
-                money: 50,
                 trainType: TrainType.FastFreight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 10, y: 20, row: 1, col: 2 },
-                    movementHistory: [],
-                    remainingMovement: 12,
-                    loads: [LoadType.Wheat, LoadType.Coal] as LoadType[]
-                },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'Other',
-                color: '#00AA00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+                position: { x: 10, y: 20, row: 1, col: 2 },
+                remainingMovement: 12,
+                loads: [LoadType.Wheat, LoadType.Coal],
+            });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'Other', color: '#00AA00' });
 
             // Mutate player 1 to a non-default state in DB to ensure restart really resets it.
             await db.query(
@@ -1357,13 +879,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             // Give player 1 track to clear
-            await db.query(
-                `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-                 VALUES ($1, $2, $3, $4, $5, NOW())
-                 ON CONFLICT (game_id, player_id)
-                 DO UPDATE SET segments = EXCLUDED.segments, total_cost = EXCLUDED.total_cost, turn_build_cost = EXCLUDED.turn_build_cost, last_build_timestamp = EXCLUDED.last_build_timestamp`,
-                [gameId, playerId1, JSON.stringify([{ from: { row: 0, col: 0 }, to: { row: 0, col: 1 } }]), 42, 0]
-            );
+            await seedPlayerTrack(gameId, playerId1, { segments: [{ from: { row: 0, col: 0 }, to: { row: 0, col: 1 } }], totalCost: 42, lastBuildTimestamp: 'now' });
 
             const before = await db.query(
                 'SELECT hand, current_turn_number FROM players WHERE id = $1',
@@ -1423,39 +939,11 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'P1',
-                color: '#111111',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'P2',
-                color: '#222222',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'P1', color: '#111111' });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'P2', color: '#222222' });
 
             // Force current player index to 1 (P2's turn)
             await db.query('UPDATE games SET current_player_index = 1 WHERE id = $1', [gameId]);
@@ -1470,46 +958,14 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'P1',
-                color: '#111111',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'P2',
-                color: '#222222',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'P1', color: '#111111' });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'P2', color: '#222222' });
 
             // Simulate track spend this turn for P1
-            await db.query(
-                `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-                 VALUES ($1, $2, $3, $4, $5, NOW())`,
-                [gameId, playerId1, JSON.stringify([]), 0, 1]
-            );
+            await seedPlayerTrack(gameId, playerId1, { turnBuildCost: 1, lastBuildTimestamp: 'now' });
 
             await expect(
                 PlayerService.restartForUser(gameId, userId1)
@@ -1521,39 +977,11 @@ describe('PlayerService Integration Tests', () => {
 
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'P1',
-                color: '#111111',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'P2',
-                color: '#222222',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'P1', color: '#111111' });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'P2', color: '#222222' });
 
             const row = await db.query('SELECT current_turn_number FROM players WHERE id = $1', [playerId1]);
             const turnNumber: number = row.rows[0].current_turn_number;
@@ -1572,28 +1000,9 @@ describe('PlayerService Integration Tests', () => {
     describe('Mercy Borrowing - borrowForUser', () => {
         it('should borrow 10 ECU and incur 20 ECU debt', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'Borrower',
-                color: '#FF0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'Borrower', color: '#FF0000' });
 
             const result = await PlayerService.borrowForUser(gameId, userId, 10);
 
@@ -1610,28 +1019,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should allow borrowing minimum amount (1 ECU)', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'MinBorrower',
-                color: '#00FF00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'MinBorrower', color: '#00FF00' });
 
             const result = await PlayerService.borrowForUser(gameId, userId, 1);
 
@@ -1643,28 +1033,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should allow borrowing maximum amount (20 ECU)', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'MaxBorrower',
-                color: '#0000FF',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'MaxBorrower', color: '#0000FF' });
 
             const result = await PlayerService.borrowForUser(gameId, userId, 20);
 
@@ -1676,28 +1047,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should accumulate debt with multiple borrows', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'MultiBorrower',
-                color: '#FFFF00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'MultiBorrower', color: '#FFFF00' });
 
             // First borrow
             const result1 = await PlayerService.borrowForUser(gameId, userId, 10);
@@ -1712,28 +1064,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should reject borrow amount of 0', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'ZeroBorrower',
-                color: '#FF00FF',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'ZeroBorrower', color: '#FF00FF' });
 
             await expect(
                 PlayerService.borrowForUser(gameId, userId, 0)
@@ -1742,28 +1075,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should reject borrow amount over 20', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'OverBorrower',
-                color: '#00FFFF',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'OverBorrower', color: '#00FFFF' });
 
             await expect(
                 PlayerService.borrowForUser(gameId, userId, 21)
@@ -1772,28 +1086,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should reject negative borrow amount', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'NegBorrower',
-                color: '#808080',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'NegBorrower', color: '#808080' });
 
             await expect(
                 PlayerService.borrowForUser(gameId, userId, -5)
@@ -1802,28 +1097,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should reject non-integer borrow amount', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'FloatBorrower',
-                color: '#C0C0C0',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'FloatBorrower', color: '#C0C0C0' });
 
             await expect(
                 PlayerService.borrowForUser(gameId, userId, 5.5)
@@ -1832,28 +1108,9 @@ describe('PlayerService Integration Tests', () => {
 
         it('should reject NaN borrow amount', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'NaNBorrower',
-                color: '#404040',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'NaNBorrower', color: '#404040' });
 
             await expect(
                 PlayerService.borrowForUser(gameId, userId, NaN)
@@ -1863,39 +1120,11 @@ describe('PlayerService Integration Tests', () => {
         it('should reject borrow when not player turn', async () => {
             const userId1 = uuidv4();
             const userId2 = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId1, `user_${userId1.slice(0, 8)}`, `user_${userId1.slice(0, 8)}@test.local`, 'hash']
-            );
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId2, `user_${userId2.slice(0, 8)}`, `user_${userId2.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId1 = uuidv4();
             const playerId2 = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId1,
-                userId: userId1,
-                name: 'P1',
-                color: '#AA0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
-            await PlayerService.createPlayer(gameId, {
-                id: playerId2,
-                userId: userId2,
-                name: 'P2',
-                color: '#00AA00',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId1, userId: userId1, name: 'P1', color: '#AA0000' });
+            await createTestPlayer(gameId, { id: playerId2, userId: userId2, name: 'P2', color: '#00AA00' });
 
             // Force current player index to 1 (P2's turn)
             await db.query('UPDATE games SET current_player_index = 1 WHERE id = $1', [gameId]);
@@ -1907,10 +1136,7 @@ describe('PlayerService Integration Tests', () => {
 
         it('should reject borrow when player not found in game', async () => {
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
+            await createTestUser(userId);
 
             // Player is not created in the game
 
@@ -1924,21 +1150,7 @@ describe('PlayerService Integration Tests', () => {
         async function createSoloPlayer(): Promise<{ userId: string; playerId: string }> {
             const userId = uuidv4();
             const playerId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'Solo',
-                color: '#AA0000',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'Solo', color: '#AA0000' });
             return { userId, playerId };
         }
 
@@ -2003,32 +1215,18 @@ describe('PlayerService Integration Tests', () => {
             const userIds = [uuidv4(), uuidv4()];
             const playerIds = [uuidv4(), uuidv4()];
             for (let i = 0; i < 2; i++) {
-                await db.query(
-                    'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                    [userIds[i], `user_${userIds[i].slice(0, 8)}`, `user_${userIds[i].slice(0, 8)}@test.local`, 'hash']
-                );
-                await PlayerService.createPlayer(gameId, {
+                await createTestPlayer(gameId, {
                     id: playerIds[i],
                     userId: userIds[i],
                     name: `P${i + 1}`,
                     color: i === 0 ? '#AA0000' : '#00AA00',
-                    money: 50,
-                    trainType: TrainType.Freight,
-                    turnNumber: 1,
-                    trainState: { position: { x: 0, y: 0, row: 0, col: 0 }, movementHistory: [], remainingMovement: 9, loads: [] as LoadType[] },
-                    hand: []
-                } as any);
+                });
                 // Pin created_at so the turn order is deterministic.
                 await db.query(
                     "UPDATE players SET created_at = NOW() + ($1 || ' seconds')::interval WHERE id = $2",
                     [String(i), playerIds[i]]
                 );
-                await db.query(
-                    `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost)
-                     VALUES ($1, $2, '[]', 7, 7)
-                     ON CONFLICT (game_id, player_id) DO UPDATE SET turn_build_cost = 7`,
-                    [gameId, playerIds[i]]
-                );
+                await seedPlayerTrack(gameId, playerIds[i], { totalCost: 7, turnBuildCost: 7, lastBuildTimestamp: 'now' });
             }
             return { userIds, playerIds };
         }
@@ -2280,28 +1478,9 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'NoDebtDeliverer',
-                color: '#112233',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'NoDebtDeliverer', color: '#112233' });
 
             // Set debt_owed to 0 explicitly
             await db.query('UPDATE players SET debt_owed = 0 WHERE id = $1', [playerId]);
@@ -2337,28 +1516,9 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'SmallDebtDeliverer',
-                color: '#223344',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'SmallDebtDeliverer', color: '#223344' });
 
             // Set debt_owed to 5 (less than any demand payment which are typically 7+)
             await db.query('UPDATE players SET debt_owed = 5 WHERE id = $1', [playerId]);
@@ -2395,28 +1555,9 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'BigDebtDeliverer',
-                color: '#334455',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'BigDebtDeliverer', color: '#334455' });
 
             // Set debt_owed to 100 (more than any typical demand payment)
             await db.query('UPDATE players SET debt_owed = 100 WHERE id = $1', [playerId]);
@@ -2453,28 +1594,9 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'ExactDebtDeliverer',
-                color: '#445566',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'ExactDebtDeliverer', color: '#445566' });
 
             const playerRow = await db.query('SELECT hand FROM players WHERE id = $1', [playerId]);
             const cardId: number = playerRow.rows[0].hand[0];
@@ -2510,28 +1632,9 @@ describe('PlayerService Integration Tests', () => {
             DemandDeckService.destroyAllInstances();
 
             const userId = uuidv4();
-            await db.query(
-                'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-                [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-            );
 
             const playerId = uuidv4();
-            await PlayerService.createPlayer(gameId, {
-                id: playerId,
-                userId,
-                name: 'PersistDebtDeliverer',
-                color: '#556677',
-                money: 50,
-                trainType: TrainType.Freight,
-                turnNumber: 1,
-                trainState: {
-                    position: { x: 0, y: 0, row: 0, col: 0 },
-                    movementHistory: [],
-                    remainingMovement: 9,
-                    loads: [] as LoadType[]
-                },
-                hand: []
-            } as any);
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'PersistDebtDeliverer', color: '#556677' });
 
             // Set initial debt
             await db.query('UPDATE players SET debt_owed = 30 WHERE id = $1', [playerId]);

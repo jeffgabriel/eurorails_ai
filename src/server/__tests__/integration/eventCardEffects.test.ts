@@ -22,6 +22,7 @@ import {
   EventCardType,
 } from '../../../shared/types/EventCard';
 import { v4 as uuidv4 } from 'uuid';
+import { seedPlayerTrack } from '../fixtures/playerFixtures';
 
 // ── Test helpers ─────────────────────────────────────────────────────────────
 
@@ -120,16 +121,8 @@ describe('Flood event: removeSegmentsCrossingRiver (integration)', () => {
     const p2SafeSeg2 = makeSegment(20, 21, 20, 22, 1);
     const p2Segments = [p2SafeSeg1, p2SafeSeg2];
 
-    await db.query(
-      `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-       VALUES ($1, $2, $3, $4, $5, NULL)`,
-      [gameId, playerId1, JSON.stringify(p1Segments), 5, 0]
-    );
-    await db.query(
-      `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-       VALUES ($1, $2, $3, $4, $5, NULL)`,
-      [gameId, playerId2, JSON.stringify(p2Segments), 2, 0]
-    );
+    await seedPlayerTrack(gameId, playerId1, { segments: p1Segments, totalCost: 5 });
+    await seedPlayerTrack(gameId, playerId2, { segments: p2Segments, totalCost: 2 });
 
     // Run flood inside a real transaction
     const client = await db.connect();
@@ -171,11 +164,7 @@ describe('Flood event: removeSegmentsCrossingRiver (integration)', () => {
 
   it('returns empty array and makes no DB changes when no tracks cross the river', async () => {
     const safeSegs = [makeSegment(1, 1, 1, 2, 1), makeSegment(2, 2, 2, 3, 1)];
-    await db.query(
-      `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-       VALUES ($1, $2, $3, $4, $5, NULL)`,
-      [gameId, playerId1, JSON.stringify(safeSegs), 2, 0]
-    );
+    await seedPlayerTrack(gameId, playerId1, { segments: safeSegs, totalCost: 2 });
 
     const client = await db.connect();
     let results: Awaited<ReturnType<typeof TrackService.removeSegmentsCrossingRiver>>;
@@ -214,11 +203,7 @@ describe('Flood event: removeSegmentsCrossingRiver (integration)', () => {
     const seg1 = makeSegment(k1.fr, k1.fc, k1.tr, k1.tc, 3);
     const seg2 = makeSegment(k2.fr, k2.fc, k2.tr, k2.tc, 2);
 
-    await db.query(
-      `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-       VALUES ($1, $2, $3, $4, $5, NULL)`,
-      [gameId, playerId1, JSON.stringify([seg1, seg2]), 5, 0]
-    );
+    await seedPlayerTrack(gameId, playerId1, { segments: [seg1, seg2], totalCost: 5 });
 
     const client = await db.connect();
     try {
@@ -257,11 +242,7 @@ describe('Flood event: removeSegmentsCrossingRiver (integration)', () => {
   });
 
   it('throws and rolls back for an unknown river name', async () => {
-    await db.query(
-      `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-       VALUES ($1, $2, $3, $4, $5, NULL)`,
-      [gameId, playerId1, JSON.stringify([ELBE_CROSSING_SEG]), 3, 0]
-    );
+    await seedPlayerTrack(gameId, playerId1, { segments: [ELBE_CROSSING_SEG], totalCost: 3 });
 
     const client = await db.connect();
     try {
