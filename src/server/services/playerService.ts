@@ -886,6 +886,30 @@ export class PlayerService {
   }
 
   /**
+   * Count a human player's turn as finished: `current_turn_number += 1`.
+   *
+   * Humans increment at the END of their turn (end turn, discard hand); bots
+   * increment at the START of theirs (`BotTurnTrigger.onTurnChange`). Must run
+   * inside the caller's transaction, with the player row locked.
+   *
+   * @returns the new turn number; the turn just finished is one less.
+   */
+  static async incrementTurnNumber(
+    client: PoolClient,
+    gameId: string,
+    playerId: string,
+  ): Promise<number> {
+    const turnRow = await client.query(
+      `UPDATE players
+       SET current_turn_number = COALESCE(current_turn_number, 1) + 1
+       WHERE game_id = $1 AND id = $2
+       RETURNING current_turn_number`,
+      [gameId, playerId],
+    );
+    return Number(turnRow.rows[0]?.current_turn_number);
+  }
+
+  /**
    * Charge a player for the track they built this turn and reset the per-turn
    * spend: `money -= turn_build_cost`, then `turn_build_cost = 0`.
    *
@@ -999,14 +1023,7 @@ export class PlayerService {
 
       await PlayerService.settleTurnBuildCost(client, gameId, playerId);
 
-      const turnRow = await client.query(
-        `UPDATE players
-         SET current_turn_number = COALESCE(current_turn_number, 1) + 1
-         WHERE game_id = $1 AND id = $2
-         RETURNING current_turn_number`,
-        [gameId, playerId],
-      );
-      turnNumber = Number(turnRow.rows[0]?.current_turn_number);
+      turnNumber = await PlayerService.incrementTurnNumber(client, gameId, playerId);
       const completedTurnNumber = turnNumber - 1;
 
       if (gameStatus === "initialBuild") {
@@ -2391,12 +2408,7 @@ export class PlayerService {
       const coreResult = await PlayerService.discardHandCore(gameId, playerId, handIds, client);
 
       // Increment per-player turn count at END of the active player's turn.
-      await client.query(
-        `UPDATE players
-         SET current_turn_number = COALESCE(current_turn_number, 1) + 1
-         WHERE game_id = $1 AND id = $2`,
-        [gameId, playerId]
-      );
+      await PlayerService.incrementTurnNumber(client, gameId, playerId);
 
       // Advance the game turn.
       const countResult = await client.query(
