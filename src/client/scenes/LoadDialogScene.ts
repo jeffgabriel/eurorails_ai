@@ -7,6 +7,15 @@ import { PlayerStateService } from '../services/PlayerStateService';
 import { LoadType } from '../../shared/types/LoadTypes';
 import { UIManager } from '../components/UIManager';
 import { TurnActionManager } from '../components/TurnActionManager';
+import {
+    computeLoadDialogLayout,
+    LoadDialogLayout,
+    LoadDialogRect,
+    LoadDialogSectionLayout,
+} from '../utils/loadDialogLayout';
+
+/** Debounce for re-laying out the dialog while the viewport is being resized. */
+const RESIZE_RELAYOUT_DELAY_MS = 150;
 
 interface LoadDialogConfig {
     city: CityData;
@@ -34,6 +43,11 @@ export class LoadDialogScene extends Scene {
     private playerStateService!: PlayerStateService;
     private dialogContainer!: Phaser.GameObjects.Container;
     private errorText: Phaser.GameObjects.Text | null = null;
+    private overlay!: Phaser.GameObjects.Rectangle;
+    private layout: LoadDialogLayout | null = null;
+    private resizeRelayoutTimer: Phaser.Time.TimerEvent | null = null;
+    /** Bumped on every rebuild so a stale async rebuild can tell it was superseded. */
+    private rebuildToken = 0;
 
     constructor() {
         super({ key: 'LoadDialogScene' });
@@ -73,54 +87,50 @@ export class LoadDialogScene extends Scene {
             this.input.setTopOnly(true);
 
             // Create a semi-transparent background overlay
-            const overlay = this.add.rectangle(
+            this.overlay = this.add.rectangle(
                 0, 0,
                 this.scale.width,
                 this.scale.height,
                 0x000000, 0.88
             ).setOrigin(0);
-            overlay.setScrollFactor(0);
-            overlay.setDepth(10000);
+            this.overlay.setScrollFactor(0);
+            this.overlay.setDepth(10000);
 
             // Make overlay interactive to prevent clicking through
-            overlay.setInteractive({ useHandCursor: true });
-            overlay.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+            this.overlay.setInteractive({ useHandCursor: true });
+            this.overlay.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
                 // Swallow clicks so they don't reach the board.
                 if (pointer.event) {
                     pointer.event.stopPropagation();
                 }
             });
 
-            // Create the dialog container
+            // Create the dialog container; rebuildDialog() positions, scales and fills it
             this.dialogContainer = this.add.container(
-                this.cameras.main.centerX,
-                this.cameras.main.centerY
+                this.scale.width / 2,
+                this.scale.height / 2
             );
             this.dialogContainer.setDepth(10001);
 
-            // Create dialog background - make it wider and taller
-            const dialogBg = this.add.rectangle(
-                0, 0, 700, 420, 0x222222, 1.0  // Slightly taller + fully opaque
-            ).setOrigin(0.5);
+            // Re-layout on resize/rotation so the dialog always fits the viewport.
+            const onResize = (): void => {
+                this.resizeRelayoutTimer?.remove(false);
+                this.resizeRelayoutTimer = this.time.delayedCall(RESIZE_RELAYOUT_DELAY_MS, () => {
+                    this.resizeRelayoutTimer = null;
+                    this.resizeOverlay();
+                    void this.rebuildDialog();
+                });
+            };
+            this.scale.on('resize', onResize);
+            this.events.once('shutdown', () => {
+                this.scale.off('resize', onResize);
+                this.resizeRelayoutTimer?.remove(false);
+                this.resizeRelayoutTimer = null;
+                // Invalidate any rebuild still waiting on load data.
+                this.rebuildToken++;
+            });
 
-            // Add title
-            const title = this.add.text(
-                0, -170,  // Moved up to make room for operations section
-                `${this.city.name} - Load Operations`,
-                {
-                    color: "#ffffff",
-                    fontSize: "24px",
-                    fontStyle: "bold"
-                }
-            ).setOrigin(0.5);
-
-            // Add close button
-            const closeButton = this.createCloseButton();
-
-            this.dialogContainer.add([dialogBg, title, closeButton]);
-
-            // Add available loads section
-            await this.createLoadSections();
+            await this.rebuildDialog();
         } catch (error) {
             console.error('Error in LoadDialogScene create:', error);
             // Handle the error appropriately - maybe show an error message to the user
@@ -128,130 +138,173 @@ export class LoadDialogScene extends Scene {
         }
     }
 
-    private createCloseButton() {
-        const container = this.add.container(330, -170);  // Adjusted x position from 230 to 330
+    /** Stretch the click-blocking overlay over the current viewport. */
+    private resizeOverlay(): void {
+        const { width, height } = this.scale;
+        this.overlay.setSize(width, height);
+        const hitArea = this.overlay.input?.hitArea as Phaser.Geom.Rectangle | undefined;
+        hitArea?.setSize?.(width, height);
+    }
 
-        const button = this.add.rectangle(0, 0, 30, 30, 0x666666)
+    /**
+     * Lay the dialog out for the current viewport and loads, replacing whatever
+     * was drawn before. Called on open, after a pickup or drop, and on resize.
+     */
+    private async rebuildDialog(): Promise<void> {
+        const token = ++this.rebuildToken;
+        try {
+            const cityLoadDetails = await this.loadService.getCityLoadDetails(this.city.name);
+            // A newer rebuild (or scene shutdown) superseded this one while it waited.
+            if (token !== this.rebuildToken) return;
+
+            const trainLoads = this.player.trainState.loads || [];
+            // Deliverable: loads on the train that have a demand card for this city
+            const deliverableLoads = this.getDeliverableLoads(trainLoads);
+
+            const layout = computeLoadDialogLayout(this.scale.width, this.scale.height, {
+                pickup: cityLoadDetails.length,
+                deliver: deliverableLoads.length,
+                drop: trainLoads.length,
+            });
+            this.layout = layout;
+
+            this.dialogContainer.removeAll(true);
+            this.errorText = null;
+            this.dialogContainer.setPosition(this.scale.width / 2, this.scale.height / 2);
+            this.dialogContainer.setScale(layout.scale);
+
+            const dialogBg = this.add.rectangle(
+                0, 0, layout.panelWidth, layout.panelHeight, 0x222222, 1.0
+            ).setOrigin(0.5);
+
+            const title = this.add.text(
+                layout.title.x, layout.title.y,
+                `${this.city.name} - Load Operations`,
+                {
+                    color: "#ffffff",
+                    fontSize: "24px",
+                    fontStyle: "bold"
+                }
+            ).setOrigin(0.5);
+            if (!this.shrinkTextToFit(title, layout.title.maxWidth, 24, 16)) {
+                // Still too wide for a narrow panel: the city name alone identifies the dialog.
+                title.setText(this.city.name);
+                title.setFontSize(24);
+                this.shrinkTextToFit(title, layout.title.maxWidth, 24, 12);
+            }
+
+            this.dialogContainer.add([dialogBg, title, this.createCloseButton(layout.closeButton)]);
+
+            this.createSection(
+                layout.sections.pickup,
+                "Available for Pickup:",
+                cityLoadDetails.map((load) => ({
+                    loadType: load.loadType,
+                    count: load.count,
+                    callback: () => this.handleLoadPickup(load.loadType),
+                }))
+            );
+            this.createSection(
+                layout.sections.deliver,
+                "Can be Delivered:",
+                deliverableLoads.map((load) => ({
+                    loadType: load.type,
+                    count: 1,
+                    callback: () => this.handleLoadDelivery(load),
+                }))
+            );
+            this.createSection(
+                layout.sections.drop,
+                "Drop Loads:",
+                trainLoads.map((load) => ({
+                    loadType: load,
+                    count: 1,
+                    callback: () => this.handleLoadDrop(load),
+                }))
+            );
+        } catch (error) {
+            console.error('Failed to lay out load dialog:', error);
+        }
+    }
+
+    /**
+     * Reduce a text's font size until it fits maxWidth, down to minFontSize.
+     * Returns false if it is still too wide at the minimum size.
+     */
+    private shrinkTextToFit(
+        text: Phaser.GameObjects.Text,
+        maxWidth: number,
+        baseFontSize: number,
+        minFontSize: number
+    ): boolean {
+        if (!(text.width > maxWidth)) return true;
+        const fitted = Math.floor(baseFontSize * maxWidth / text.width);
+        text.setFontSize(Math.max(minFontSize, fitted));
+        return !(text.width > maxWidth);
+    }
+
+    private createCloseButton(rect: LoadDialogRect): Phaser.GameObjects.Container {
+        const container = this.add.container(rect.x + rect.width / 2, rect.y + rect.height / 2);
+
+        // Invisible touch-sized hit area around the visible 30px button
+        const hitArea = this.add.rectangle(0, 0, rect.width, rect.height, 0x000000, 0)
             .setInteractive({ useHandCursor: true });
+
+        const button = this.add.rectangle(0, 0, 30, 30, 0x666666);
 
         const text = this.add.text(0, 0, "×", {
             color: "#ffffff",
             fontSize: "24px"
         }).setOrigin(0.5);
 
-        button.on('pointerdown', () => {
+        hitArea.on('pointerdown', () => {
             this.closeDialog();
         });
 
-        container.add([button, text]);
+        container.add([hitArea, button, text]);
         return container;
     }
 
-    private async createLoadSections() {
-        const sectionsContainer = this.add.container(0, 0);
-        this.dialogContainer.add(sectionsContainer);
-        sectionsContainer.setName('sectionsContainer');
-        
-        await this.createPickupSection(sectionsContainer);
-        await this.createDeliverySection(sectionsContainer);
-        await this.createDropSection(sectionsContainer);
-    }
+    private createSection(
+        section: LoadDialogSectionLayout | null,
+        heading: string,
+        items: Array<{ loadType: LoadType; count: number; callback: () => void }>
+    ): void {
+        if (!section) return;
 
-    private async createPickupSection(container: Phaser.GameObjects.Container) {
-        const cityLoadDetails = await this.loadService.getCityLoadDetails(this.city.name);
-        
-        if (cityLoadDetails.length > 0) {
-            const title = this.add.text(-300, -100, "Available for Pickup:", {
-                color: "#ffffff",
-                fontSize: "18px"
-            });
-            
-            container.add(title);
-            
-            cityLoadDetails.forEach((load, index) => {
-                const button = this.createLoadButton(
-                    -300,
-                    -60 + (index * 50),
-                    load.loadType,
-                    load.count,
-                    () => this.handleLoadPickup(load.loadType)
-                );
-                container.add(button);
-            });
-        }
-    }
+        const title = this.add.text(section.header.x, section.header.y, heading, {
+            color: "#ffffff",
+            fontSize: "18px"
+        });
+        this.shrinkTextToFit(title, section.header.width, 18, 12);
+        this.dialogContainer.add(title);
 
-    private async createDeliverySection(container: Phaser.GameObjects.Container) {
-        const cityLoadDetails = await this.loadService.getCityLoadDetails(this.city.name);
-        
-        // Get deliverable loads (loads on train that have a demand card for this city)
-        const deliverableLoads = this.getDeliverableLoads(this.player.trainState.loads || []);
-        
-        if (deliverableLoads.length > 0) {
-            const title = this.add.text(-50, -100, "Can be Delivered:", {
-                color: "#ffffff",
-                fontSize: "18px"
-            });
-            
-            container.add(title);
-            
-            deliverableLoads.forEach((load, index) => {
-                const button = this.createLoadButton(
-                    -50,
-                    -60 + (index * 50),
-                    load.type,
-                    1,
-                    () => this.handleLoadDelivery(load)
-                );
-                container.add(button);
-            });
-        }
-    }
-
-    private async createDropSection(container: Phaser.GameObjects.Container) {
-        const cityLoadDetails = await this.loadService.getCityLoadDetails(this.city.name);
-        
-        // Get droppable loads (all loads currently on the train)
-        const droppableLoads = this.player.trainState.loads || [];
-        
-        if (droppableLoads.length > 0) {
-            const title = this.add.text(150, -100, "Drop Loads:", {
-                color: "#ffffff",
-                fontSize: "18px"
-            });
-            
-            container.add(title);
-            
-            droppableLoads.forEach((load, index) => {
-                const button = this.createLoadButton(
-                    150,
-                    -60 + (index * 50),
-                    load,
-                    1,
-                    () => this.handleLoadDrop(load)
-                );
-                container.add(button);
-            });
-        }
+        items.forEach((item, index) => {
+            const rect = section.buttons[index];
+            if (!rect) return;
+            this.dialogContainer.add(
+                this.createLoadButton(rect, item.loadType, item.count, item.callback)
+            );
+        });
     }
 
     private createLoadButton(
-        x: number,
-        y: number,
+        rect: LoadDialogRect,
         loadType: LoadType,
         count: number,
         callback: () => void
     ): Phaser.GameObjects.Container {
-        const container = this.add.container(x, y);
+        const container = this.add.container(rect.x, rect.y);
 
-        const button = this.add.rectangle(0, 0, 180, 40, 0x444444)
+        const button = this.add.rectangle(0, 0, rect.width, rect.height, 0x444444)
             .setOrigin(0)
             .setInteractive({ useHandCursor: true });
 
-        const text = this.add.text(10, 10, `${loadType} (${count})`, {
+        const text = this.add.text(10, rect.height / 2, `${loadType} (${count})`, {
             color: "#ffffff",
             fontSize: "16px"
-        });
+        }).setOrigin(0, 0.5);
+        this.shrinkTextToFit(text, rect.width - 20, 16, 10);
 
         button.on("pointerdown", callback);
         button.on("pointerover", () => button.setFillStyle(0x555555));
@@ -267,19 +320,23 @@ export class LoadDialogScene extends Scene {
                 this.errorText.destroy();
                 this.errorText = null;
             }
-            this.errorText = this.add.text(0, 165, message, {
+            const position = this.layout?.error ?? { x: 0, y: 165, wrapWidth: 640 };
+            this.errorText = this.add.text(position.x, position.y, message, {
                 color: "#ff6666",
                 fontSize: "16px",
                 fontStyle: "bold",
-                wordWrap: { width: 640, useAdvancedWrap: true },
+                wordWrap: { width: position.wrapWidth, useAdvancedWrap: true },
                 align: "center",
             }).setOrigin(0.5);
             this.dialogContainer.add(this.errorText);
+            const shown = this.errorText;
             this.time.addEvent({
                 delay: 2500,
                 callback: () => {
-                    this.errorText?.destroy();
-                    this.errorText = null;
+                    shown.destroy();
+                    if (this.errorText === shown) {
+                        this.errorText = null;
+                    }
                 }
             });
         } catch (e) {
@@ -365,12 +422,8 @@ export class LoadDialogScene extends Scene {
             this.onUpdateTrainCard();
             this.onUpdateHandDisplay();
             
-            // Update just the load sections container
-            const sectionsContainer = this.dialogContainer.getByName('sectionsContainer');
-            if (sectionsContainer) {
-                sectionsContainer.destroy();
-            }
-            this.createLoadSections();
+            // Row counts changed, so lay the dialog out again
+            void this.rebuildDialog();
             
         } catch (error) {
             console.error('Failed to pickup load:', error);
@@ -441,26 +494,8 @@ export class LoadDialogScene extends Scene {
 
             // Show the actual error message (e.g. Strike restriction) instead of a generic one
             const errorMessage = error instanceof Error ? error.message : 'Failed to deliver load. Please try again.';
-            const errorText = new Phaser.GameObjects.Text(
-                this,
-                0, 0,
-                errorMessage,
-                {
-                    color: '#ff0000',
-                    fontSize: '16px'
-                }
-            ).setOrigin(0.5);
-            
-            this.dialogContainer.add(errorText);
-            
-            // Remove error message after 3 seconds using Phaser's time events
-            this.time.addEvent({
-                delay: 3000,
-                callback: () => {
-                    errorText.destroy();
-                }
-            });
-            
+            this.showError(errorMessage);
+
             // Refresh UI to show reverted state
             this.onUpdateTrainCard();
             this.onUpdateHandDisplay();
@@ -498,12 +533,8 @@ export class LoadDialogScene extends Scene {
             this.onUpdateTrainCard();
             this.onUpdateHandDisplay();
             
-            // Update just the load sections container
-            const sectionsContainer = this.dialogContainer.getByName('sectionsContainer');
-            if (sectionsContainer) {
-                sectionsContainer.destroy();
-            }
-            this.createLoadSections();
+            // Row counts changed, so lay the dialog out again
+            void this.rebuildDialog();
             
         } catch (error) {
             console.error('Failed to drop load:', error);
