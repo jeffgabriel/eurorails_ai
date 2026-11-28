@@ -10,6 +10,8 @@ import { TrackService } from '../services/trackService';
 import { TurnGuardError, TurnGuardErrorCode } from '../services/turnGuard';
 import { loadGridPoints } from '../services/MapTopology';
 import { isCityMilepostOf } from '../services/trainMovement';
+import { activeEffectManager } from '../services/ActiveEffectManager';
+import { EventCardType, PerPlayerEffect } from '../../shared/types/EventCard';
 
 // Force Jest to run this test file serially
 export const test = { concurrent: false };
@@ -2106,6 +2108,107 @@ describe('PlayerService Integration Tests', () => {
             ).rejects.toMatchObject({ code: TurnGuardErrorCode.NotYourTurn });
 
             expect((await readState(playerIds[0])).turnNumber).toBe(2);
+        });
+
+        describe('event effect expiry (#320)', () => {
+            // Not a real card id, so a card drawn from the deck can never collide with it.
+            const SEEDED_CARD_ID = 9130;
+
+            /** Stores an effect as if `playerIds[drawerIndex]` drew it during their current turn. */
+            async function seedEffect(
+                playerIds: string[],
+                drawerIndex: number,
+                cardType: EventCardType,
+                perPlayerEffects: PerPlayerEffect[] = [],
+            ): Promise<void> {
+                const turnRow = await db.query('SELECT current_turn_number FROM players WHERE id = $1', [playerIds[drawerIndex]]);
+                const drawTurn = Number(turnRow.rows[0].current_turn_number);
+                await runQuery(async (client) => {
+                    await client.query('BEGIN');
+                    await activeEffectManager.addActiveEffect(
+                        gameId,
+                        {
+                            cardId: SEEDED_CARD_ID,
+                            drawingPlayerId: playerIds[drawerIndex],
+                            drawingPlayerIndex: drawerIndex,
+                            expiresAfterTurnNumber: drawTurn + 1,
+                            affectedZone: ['10,10'],
+                        },
+                        cardType,
+                        perPlayerEffects,
+                        client,
+                    );
+                    await client.query('COMMIT');
+                });
+            }
+
+            async function isSeededEffectActive(): Promise<boolean> {
+                const row = await db.query('SELECT active_event FROM games WHERE id = $1', [gameId]);
+                const records: Array<{ cardId: number }> = row.rows[0].active_event ?? [];
+                return records.some((record) => record.cardId === SEEDED_CARD_ID);
+            }
+
+            async function clearBuildCosts(): Promise<void> {
+                await db.query('UPDATE player_tracks SET turn_build_cost = 0 WHERE game_id = $1', [gameId]);
+            }
+
+            it('should keep an event drawn by a human active until the end of that player\'s next turn', async () => {
+                const { userIds, playerIds } = await createTwoPlayers();
+                await seedEffect(playerIds, 0, EventCardType.Snow);
+
+                // The drawing player finishes the turn the card was drawn in.
+                await PlayerService.endTurnForUser(gameId, userIds[0]);
+                expect(await isSeededEffectActive()).toBe(true);
+
+                // The other player plays a full turn under the effect.
+                await PlayerService.endTurnForUser(gameId, userIds[1]);
+                expect(await isSeededEffectActive()).toBe(true);
+
+                // It is discarded when the drawing player's next turn ends.
+                await PlayerService.endTurnForUser(gameId, userIds[0]);
+                expect(await isSeededEffectActive()).toBe(false);
+            });
+
+            it('should expire events when the drawing player ends a turn by discarding their hand', async () => {
+                const { userIds, playerIds } = await createTwoPlayers();
+                await clearBuildCosts();
+                await seedEffect(playerIds, 0, EventCardType.Snow);
+
+                await PlayerService.discardHandForUser(gameId, userIds[0]);
+                expect(await isSeededEffectActive()).toBe(true);
+
+                await PlayerService.endTurnForUser(gameId, userIds[1]);
+                expect(await isSeededEffectActive()).toBe(true);
+
+                await PlayerService.discardHandForUser(gameId, userIds[0]);
+                expect(await isSeededEffectActive()).toBe(false);
+            });
+
+            it('should make the next player lose a turn to a Derailment drawn by a human', async () => {
+                const { userIds, playerIds } = await createTwoPlayers();
+                await seedEffect(playerIds, 0, EventCardType.Derailment, [
+                    { playerId: playerIds[1], effectType: 'turn_lost', details: 'Derailment' },
+                ]);
+
+                const result = await PlayerService.endTurnForUser(gameId, userIds[0]);
+
+                // P2's turn is skipped, so play returns to P1.
+                expect(result.currentPlayerIndex).toBe(0);
+                expect((await readState(playerIds[1])).turnNumber).toBe(1);
+            });
+
+            it('should make the next player lose a turn when the turn ends with a discard', async () => {
+                const { userIds, playerIds } = await createTwoPlayers();
+                await clearBuildCosts();
+                await seedEffect(playerIds, 0, EventCardType.Derailment, [
+                    { playerId: playerIds[1], effectType: 'turn_lost', details: 'Derailment' },
+                ]);
+
+                const result = await PlayerService.discardHandForUser(gameId, userIds[0]);
+
+                expect(result.currentPlayerIndex).toBe(0);
+                expect(result.nextPlayerId).toBe(playerIds[0]);
+            });
         });
 
         it('should follow the initial build order during initialBuild', async () => {

@@ -3,6 +3,8 @@ import { PlayerService } from '../services/playerService';
 // DemandDeckService is mocked below; alias the shared mock instance the factory exposes.
 const demandDeckService = jest.requireMock('../services/demandDeckService').demandDeckService as Record<string, jest.Mock>;
 import { EventCardService } from '../services/EventCardService';
+import { activeEffectManager } from '../services/ActiveEffectManager';
+import { emitEventCardDrawn, emitEventEffectExpired, emitTurnChange } from '../services/socketService';
 
 // Mock socketService to prevent real socket emissions
 jest.mock('../services/socketService', () => ({
@@ -410,7 +412,10 @@ describe('PlayerService.discardHandForUser — regression', () => {
     jest.restoreAllMocks();
   });
 
+  let storedPlayerIndex = 0;
+
   function setupHappyPath(): void {
+    storedPlayerIndex = 0;
     (demandDeckService.drawCard as jest.Mock)
       .mockReturnValueOnce(demandResult(10))
       .mockReturnValueOnce(demandResult(20))
@@ -424,10 +429,10 @@ describe('PlayerService.discardHandForUser — regression', () => {
           rows: [{ id: playerId, hand: [1, 2, 3], turnNumber: 1 }],
         });
       }
-      // Game state
+      // Game state — reflects the index written by the turn advance
       if (sql.includes('SELECT current_player_index')) {
         return Promise.resolve({
-          rows: [{ current_player_index: 0, status: 'active' }],
+          rows: [{ current_player_index: storedPlayerIndex, status: 'active' }],
         });
       }
       // Active player check
@@ -435,6 +440,10 @@ describe('PlayerService.discardHandForUser — regression', () => {
         return Promise.resolve({
           rows: [{ id: playerId }],
         });
+      }
+      // Turn lifecycle lookups (lost-turn check and turn-change emit)
+      if (sql.includes('SELECT id, current_turn_number')) {
+        return Promise.resolve({ rows: [{ id: 'next-player-id', current_turn_number: 1 }] });
       }
       // Track build cost check
       if (sql.includes('turn_build_cost')) {
@@ -454,10 +463,11 @@ describe('PlayerService.discardHandForUser — regression', () => {
       }
       // Player count
       if (sql.includes('COUNT')) {
-        return Promise.resolve({ rows: [{ count: 2 }] });
+        return Promise.resolve({ rows: [{ count: 2, cnt: 2 }] });
       }
       // Advance game turn
-      if (sql.includes('UPDATE games')) {
+      if (sql.includes('UPDATE games') && sql.includes('current_player_index')) {
+        storedPlayerIndex = Number(params?.[0]);
         return Promise.resolve({ rows: [] });
       }
       // Next player lookup
@@ -488,6 +498,98 @@ describe('PlayerService.discardHandForUser — regression', () => {
       (call: any[]) => typeof call[0] === 'string' && call[0].includes('UPDATE games'),
     );
     expect(gameUpdateCall).toBeDefined();
+  });
+
+  it('should expire effects for the turn just finished and check the next player for a lost turn', async () => {
+    setupHappyPath();
+    const cleanupSpy = jest
+      .spyOn(activeEffectManager, 'cleanupExpiredEffects')
+      .mockResolvedValue({ expiredCardIds: [] });
+    const lostTurnSpy = jest.spyOn(activeEffectManager, 'consumeLostTurn').mockResolvedValue(false);
+
+    await PlayerService.discardHandForUser(gameId, userId);
+
+    // Player index 0 discarded during turn 1 (the pre-increment number).
+    expect(cleanupSpy).toHaveBeenCalledWith(gameId, 0, 1, mockClient);
+    expect(lostTurnSpy).toHaveBeenCalledWith(gameId, 'next-player-id', mockClient);
+    expect(emitTurnChange).toHaveBeenCalledTimes(1);
+    expect(emitTurnChange).toHaveBeenCalledWith(gameId, 1, 'next-player-id');
+  });
+
+  describe('notifications and the transaction', () => {
+    /** Makes the COMMIT of an otherwise successful discard fail. */
+    function failCommit(): void {
+      const happyPath = mockClient.query.getMockImplementation() as (sql: string, params?: any[]) => Promise<unknown>;
+      mockClient.query.mockImplementation((sql: string, params?: any[]) => {
+        if (sql === 'COMMIT') return Promise.reject(new Error('commit failed'));
+        if (sql === 'ROLLBACK') return Promise.resolve();
+        return happyPath(sql, params);
+      });
+    }
+
+    it('should announce the turn change and expired effects only after the commit', async () => {
+      setupHappyPath();
+      jest.spyOn(activeEffectManager, 'cleanupExpiredEffects').mockResolvedValue({ expiredCardIds: [121] });
+      jest.spyOn(activeEffectManager, 'consumeLostTurn').mockResolvedValue(false);
+
+      await PlayerService.discardHandForUser(gameId, userId);
+
+      const commitCall = mockClient.query.mock.calls.findIndex((call: any[]) => call[0] === 'COMMIT');
+      const commitOrder = mockClient.query.mock.invocationCallOrder[commitCall];
+      expect(commitCall).toBeGreaterThanOrEqual(0);
+      expect((emitTurnChange as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(commitOrder);
+      expect((emitEventEffectExpired as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(commitOrder);
+      expect(emitEventEffectExpired).toHaveBeenCalledWith(gameId, expect.objectContaining({ cardId: 121 }));
+    });
+
+    it('should announce nothing when the commit fails', async () => {
+      setupHappyPath();
+      jest.spyOn(activeEffectManager, 'cleanupExpiredEffects').mockResolvedValue({ expiredCardIds: [121] });
+      jest.spyOn(activeEffectManager, 'consumeLostTurn').mockResolvedValue(false);
+      failCommit();
+
+      await expect(PlayerService.discardHandForUser(gameId, userId)).rejects.toThrow('commit failed');
+
+      expect(emitTurnChange).not.toHaveBeenCalled();
+      expect(emitEventEffectExpired).not.toHaveBeenCalled();
+      expect(emitEventCardDrawn).not.toHaveBeenCalled();
+      expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+    });
+
+    it('should drop only its own game\'s queued event broadcasts when it rolls back', async () => {
+      setupHappyPath();
+      (demandDeckService.drawCard as jest.Mock).mockReset();
+      (demandDeckService.drawCard as jest.Mock)
+        .mockReturnValueOnce({ type: 'event', card: { id: 121, type: 'Strike' } })
+        .mockReturnValueOnce(demandResult(10))
+        .mockReturnValueOnce(demandResult(20))
+        .mockReturnValueOnce(demandResult(30));
+      failCommit();
+      // Another game's request has queued a broadcast and not yet committed.
+      const otherGame = { gameId: 'other-game', eventResult: {}, drawingPlayerName: 'Other', card: { id: 130 } };
+      (PlayerService as any).pendingEmissions = [otherGame];
+
+      await expect(PlayerService.discardHandForUser(gameId, userId)).rejects.toThrow('commit failed');
+
+      expect((PlayerService as any).pendingEmissions).toEqual([otherGame]);
+      (PlayerService as any).pendingEmissions = [];
+    });
+  });
+
+  it('should broadcast an event card drawn while refilling the hand', async () => {
+    setupHappyPath();
+    (demandDeckService.drawCard as jest.Mock).mockReset();
+    (demandDeckService.drawCard as jest.Mock)
+      .mockReturnValueOnce({ type: 'event', card: { id: 121, type: 'Strike' } })
+      .mockReturnValueOnce(demandResult(10))
+      .mockReturnValueOnce(demandResult(20))
+      .mockReturnValueOnce(demandResult(30));
+    (db.query as jest.Mock).mockResolvedValue({ rows: [] });
+
+    await PlayerService.discardHandForUser(gameId, userId);
+
+    expect(emitEventCardDrawn).toHaveBeenCalledTimes(1);
+    expect((emitEventCardDrawn as jest.Mock).mock.calls[0][0]).toBe(gameId);
   });
 
   it('should discard old cards and draw 3 new ones', async () => {

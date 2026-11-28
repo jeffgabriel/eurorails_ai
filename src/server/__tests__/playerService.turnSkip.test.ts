@@ -122,6 +122,20 @@ describe('PlayerService.updateCurrentPlayerIndex', () => {
       );
     });
 
+    it('should use the completed turn number given by the caller instead of the stored one', async () => {
+      // A human's counter is incremented before the advance, so the stored
+      // number (4) is already the NEXT turn; the turn just finished is 3.
+      const players = [
+        { id: 'p0', current_turn_number: 4 },
+        { id: 'p1', current_turn_number: 3 },
+      ];
+      setupClientWithPlayers(players);
+
+      await PlayerService.updateCurrentPlayerIndex(gameId, 1, mockClient as any, 0, 3);
+
+      expect(mockCleanupExpiredEffects).toHaveBeenCalledWith(gameId, 0, 3, mockClient);
+    });
+
     it('should log expired card IDs when effects expire', async () => {
       const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
       const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
