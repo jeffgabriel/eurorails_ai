@@ -1,6 +1,6 @@
 import express from 'express';
 import { ActionRestrictionError, PlayerService } from '../services/playerService';
-import { authenticateToken, requireAuth } from '../middleware/authMiddleware';
+import { authenticateToken } from '../middleware/authMiddleware';
 import { requireGameMembership } from '../middleware/gameMembership';
 import { emitStatePatch, getSocketIO } from '../services/socketService';
 import { TrainType } from '../../shared/types/GameTypes';
@@ -13,20 +13,25 @@ import { isUuid } from '../utils/uuid';
 
 const router = express.Router();
 
+/**
+ * The id of the user `authenticateToken` put on the request. Every route in this
+ * file runs behind that middleware, which sends the 401 itself, so a missing
+ * user here is a wiring bug (a route registered without it), not a client error.
+ */
+function requireUserId(req: express.Request): string {
+    if (!req.user) {
+        throw new Error('requireUserId: route is missing authenticateToken');
+    }
+    return req.user.id;
+}
+
 // Put the caller's train on the board at a city (authenticated, server-authoritative, #311).
 // Body: { gameId, to: { row, col } }. Allowed only on the caller's turn, while
 // the train is not yet on the board. Nothing else about the player changes.
 router.post('/place-train', authenticateToken, async (req, res) => {
     try {
         const { gameId, to } = req.body as { gameId?: unknown; to?: unknown };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (typeof gameId !== 'string' || !isUuid(gameId)) {
             return res.status(400).json({
@@ -69,14 +74,7 @@ router.patch('/me', authenticateToken, async (req, res) => {
             name?: string;
             color?: string;
         };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!isUuid(gameId)) {
             return res.status(400).json({
@@ -118,21 +116,7 @@ router.patch('/me', authenticateToken, async (req, res) => {
 router.get('/:gameId', authenticateToken, requireGameMembership('gameId'), async (req, res) => {
     try {
         const gameId = req.params.gameId;
-        const userId = req.user?.id; // Authentication required, so userId should always be present
-
-        // Validate request
-        if (!gameId) {
-            console.error('Invalid request - missing gameId:', req.params);
-            return res.status(400).json({ error: 'Game ID is required' });
-        }
-
-        if (!userId) {
-            console.error('Invalid request - missing userId from authentication');
-            return res.status(401).json({ 
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required to view player data' 
-            });
-        }
+        const userId = requireUserId(req);
 
         const players = await PlayerService.getPlayers(gameId, userId);
 
@@ -149,19 +133,12 @@ router.get('/:gameId', authenticateToken, requireGameMembership('gameId'), async
 router.post('/updateCurrentPlayer', authenticateToken, async (req, res) => {
     try {
         const { gameId } = req.body as { gameId?: string };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId) {
             return res.status(400).json({
                 error: 'Validation error',
-                details: 'Game ID is required'
+                details: 'gameId is required'
             });
         }
 
@@ -216,19 +193,12 @@ router.post('/updateCurrentPlayer', authenticateToken, async (req, res) => {
 router.post('/settle-build-cost', authenticateToken, async (req, res) => {
     try {
         const { gameId } = req.body as { gameId?: string };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId) {
             return res.status(400).json({
                 error: 'Validation error',
-                details: 'Game ID is required'
+                details: 'gameId is required'
             });
         }
 
@@ -271,14 +241,7 @@ router.post('/upgrade-train', authenticateToken, async (req, res) => {
             kind?: 'upgrade' | 'crossgrade';
             targetTrainType?: TrainType;
         };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId || !kind || !targetTrainType) {
             return res.status(400).json({
@@ -348,14 +311,7 @@ router.post('/deliver-load', authenticateToken, async (req, res) => {
             loadType?: LoadType;
             cardId?: number;
         };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId || !city || !loadType || typeof cardId !== 'number') {
             return res.status(400).json({
@@ -400,9 +356,6 @@ router.post('/deliver-load', authenticateToken, async (req, res) => {
 
         const message = error?.message || 'An unexpected error occurred';
 
-        if (message === 'UNAUTHORIZED') {
-            return res.status(401).json({ error: 'UNAUTHORIZED', details: message });
-        }
         if (
             message.includes('Demand') ||
             message.includes('Load') ||
@@ -431,14 +384,7 @@ function loadActionHandler(action: 'pickup' | 'drop'): express.RequestHandler {
                 city?: string;
                 loadType?: LoadType;
             };
-            const userId = req.user?.id;
-
-            if (!userId) {
-                return res.status(401).json({
-                    error: 'UNAUTHORIZED',
-                    details: 'Authentication required'
-                });
-            }
+            const userId = requireUserId(req);
 
             if (!gameId || typeof city !== 'string' || !city || !loadType) {
                 return res.status(400).json({
@@ -508,14 +454,7 @@ router.post('/move-train', authenticateToken, async (req, res) => {
             to?: { row: number; col: number; x?: number; y?: number };
             movementCost?: number;
         };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId || !to || typeof to.row !== 'number' || typeof to.col !== 'number') {
             return res.status(400).json({
@@ -569,14 +508,7 @@ router.post('/move-train', authenticateToken, async (req, res) => {
 router.post('/undo-last-action', authenticateToken, async (req, res) => {
     try {
         const { gameId } = req.body as { gameId?: string };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId) {
             return res.status(400).json({
@@ -635,14 +567,7 @@ router.post('/undo-last-action', authenticateToken, async (req, res) => {
 router.post('/discard-hand', authenticateToken, async (req, res) => {
     try {
         const { gameId } = req.body as { gameId?: string };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId) {
             return res.status(400).json({
@@ -692,14 +617,7 @@ router.post('/discard-hand', authenticateToken, async (req, res) => {
 router.post('/restart', authenticateToken, async (req, res) => {
     try {
         const { gameId } = req.body as { gameId?: string };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId) {
             return res.status(400).json({
@@ -749,15 +667,7 @@ router.post('/restart', authenticateToken, async (req, res) => {
 router.post('/borrow', authenticateToken, async (req, res) => {
     try {
         const { gameId, amount } = req.body as { gameId?: string; amount?: number };
-        const userId = req.user?.id;
-
-        if (!userId) {
-            return res.status(401).json({
-                error: 'UNAUTHORIZED',
-                message: 'Authentication required',
-                details: 'Authentication required'
-            });
-        }
+        const userId = requireUserId(req);
 
         if (!gameId) {
             return res.status(400).json({

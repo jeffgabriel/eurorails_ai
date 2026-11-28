@@ -90,7 +90,7 @@ describe('POST /api/players/updateCurrentPlayer', () => {
       const response = await endTurn({ currentPlayerIndex: 0 }).expect(400);
 
       expect(response.body.error).toBe('Validation error');
-      expect(response.body.details).toContain('Game ID is required');
+      expect(response.body.details).toContain('gameId is required');
       expect(mockEndTurnForUser).not.toHaveBeenCalled();
     });
   });
