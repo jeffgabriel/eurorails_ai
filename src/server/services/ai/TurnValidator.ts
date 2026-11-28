@@ -21,6 +21,8 @@ import { TURN_BUILD_BUDGET } from '../../../shared/constants/gameRules';
 import { getMajorCityLookup } from '../../../shared/services/majorCityGroups';
 import {
   countSectionsAtMilepost,
+  isCitySectionLimitReached,
+  isSectionLimitedCityType,
   MAX_SECTIONS_PER_PLAYER_AT_CITY,
 } from '../../../shared/services/cityEntryLimits';
 import { TrackCostSegment } from '../../../shared/services/trackBuildCost';
@@ -280,11 +282,11 @@ export class TurnValidator {
       if (step.type !== AIActionType.BuildTrack) continue;
       for (const seg of (step as TurnPlanBuildTrack).segments) {
         for (const end of [seg.from, seg.to]) {
-          if (end.terrain !== TerrainType.SmallCity && end.terrain !== TerrainType.MediumCity) continue;
+          if (!isSectionLimitedCityType(end.terrain)) continue;
           const sections =
             countSectionsAtMilepost(snapshot.bot.existingSegments, end) +
             countSectionsAtMilepost(planned, end);
-          if (sections >= MAX_SECTIONS_PER_PLAYER_AT_CITY) {
+          if (isCitySectionLimitReached(sections)) {
             return {
               gate: 'CITY_SECTION_LIMIT',
               passed: false,

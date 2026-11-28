@@ -19,7 +19,10 @@ import {
   TrackSegment,
   TerrainType,
 } from '../../../../shared/types/GameTypes';
-import { MAX_SECTIONS_PER_PLAYER_AT_CITY } from '../../../../shared/services/cityEntryLimits';
+import {
+  isNewSectionBlockedByCityLimit,
+  isSectionLimitedCityType,
+} from '../../../../shared/services/cityEntryLimits';
 import {
   computeSegmentBuildCost,
   FerryChargeMode,
@@ -286,13 +289,18 @@ export function findBuildPath(
   // sections at a small or medium city.
   const hasExistingEdge = (aKey: string, bKey: string): boolean =>
     existingEdges.has(`${aKey}-${bKey}`) || existingEdges.has(`${bKey}-${aKey}`);
-  const isSectionLimitedCity = (terrain: TerrainType): boolean =>
-    terrain === TerrainType.SmallCity || terrain === TerrainType.MediumCity;
+  // Only cities are ever asked about, so count on demand and remember.
+  const sectionCountCache = new Map<string, number>();
   const existingSectionsAt = (row: number, col: number): number => {
     const key = makeKey(row, col);
-    return getHexNeighbors(row, col).filter(
-      (n): boolean => hasExistingEdge(key, makeKey(n.row, n.col)),
-    ).length;
+    let count = sectionCountCache.get(key);
+    if (count === undefined) {
+      count = getHexNeighbors(row, col).filter(
+        (n): boolean => hasExistingEdge(key, makeKey(n.row, n.col)),
+      ).length;
+      sectionCountCache.set(key, count);
+    }
+    return count;
   };
 
   const heap = new MinHeap();
@@ -370,22 +378,32 @@ export function findBuildPath(
 
       // A new section may not be the fourth at a small or medium city. At the
       // city being left, the section this path arrived on counts when it is new.
-      if (isSectionLimitedCity(nbData.terrain) &&
-          existingSectionsAt(nb.row, nb.col) >= MAX_SECTIONS_PER_PLAYER_AT_CITY) {
-        continue;
-      }
       const currentData = grid.get(currentKey);
-      if (currentData && isSectionLimitedCity(currentData.terrain)) {
+      const fromIsLimitedCity = !!currentData && isSectionLimitedCityType(currentData.terrain);
+      const toIsLimitedCity = isSectionLimitedCityType(nbData.terrain);
+      if (fromIsLimitedCity || toIsLimitedCity) {
         const previous = current.path.length >= 2 ? current.path[current.path.length - 2] : null;
         const previousKey = previous ? makeKey(previous.row, previous.col) : null;
         const arrivedOnNewTrack =
           previousKey !== null &&
           !hasExistingEdge(previousKey, currentKey) &&
+          !isIntraCityEdge(previousKey, currentKey, majorCityLookup) &&
           !(ferryAdjacency.get(previousKey) ?? []).some(
             (partner): boolean => partner.row === current.row && partner.col === current.col,
           );
-        const sections = existingSectionsAt(current.row, current.col) + (arrivedOnNewTrack ? 1 : 0);
-        if (sections >= MAX_SECTIONS_PER_PLAYER_AT_CITY) continue;
+        if (isNewSectionBlockedByCityLimit(
+          {
+            isLimitedCity: fromIsLimitedCity,
+            sections: fromIsLimitedCity ? existingSectionsAt(current.row, current.col) : 0,
+          },
+          {
+            isLimitedCity: toIsLimitedCity,
+            sections: toIsLimitedCity ? existingSectionsAt(nb.row, nb.col) : 0,
+          },
+          arrivedOnNewTrack,
+        )) {
+          continue;
+        }
       }
 
       // Optional parallel-build proximity penalty (JIRA-236):

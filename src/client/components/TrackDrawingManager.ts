@@ -13,6 +13,8 @@ import {
 } from '../../shared/services/trackBuildCost';
 import {
     countSectionsAtMilepost,
+    isNewSectionBlockedByCityLimit,
+    isSectionLimitedCityType,
     MAX_SECTIONS_PER_PLAYER_AT_CITY,
 } from '../../shared/services/cityEntryLimits';
 import { getMajorCityLookup } from '../../shared/services/majorCityGroups';
@@ -1364,6 +1366,13 @@ export class TrackDrawingManager {
                 }
             }
 
+            // The new section, if any, that the cheapest path used to reach this point.
+            const arrivedFrom = previous.get(currentKey);
+            const newArrival: TrackCostSegment[] =
+                arrivedFrom && !this.isSegmentInNetwork(arrivedFrom, currentPoint, playerTrackState)
+                    ? [{ from: arrivedFrom, to: currentPoint }]
+                    : [];
+
             // Process neighbors
             for (const neighbor of potentialNeighbors) {
                 const neighborKey = getPointKey(neighbor);
@@ -1397,9 +1406,11 @@ export class TrackDrawingManager {
                     continue;
                 }
 
-                // No more than three of a player's sections at a small or medium city
+                // No more than three of a player's sections at a small or medium city.
+                // The section this path arrived on counts when it is new, so the
+                // preview never offers a route through a city that the commit refuses.
                 if (!this.isSegmentInNetwork(currentPoint, neighbor, playerTrackState) &&
-                    this.exceedsCitySectionLimit(currentPoint, neighbor, playerTrackState)) {
+                    this.exceedsCitySectionLimit(currentPoint, neighbor, playerTrackState, newArrival)) {
                     continue;
                 }
 
@@ -1553,8 +1564,7 @@ export class TrackDrawingManager {
      * ferry-port terrain on the client, so the city data is read first.
      */
     private isSectionLimitedCity(point: GridPoint): boolean {
-        const type = point.city?.type ?? point.terrain;
-        return type === TerrainType.SmallCity || type === TerrainType.MediumCity;
+        return isSectionLimitedCityType(point.city?.type ?? point.terrain);
     }
 
     /**
@@ -1570,15 +1580,20 @@ export class TrackDrawingManager {
         trackState: PlayerTrackState | undefined,
         pending: readonly TrackCostSegment[] = [],
     ): boolean {
-        for (const end of [from, to]) {
-            if (!this.isSectionLimitedCity(end)) continue;
-            const sections =
-                countSectionsAtMilepost(trackState?.segments ?? [], end) +
-                countSectionsAtMilepost(this.currentSegments, end) +
-                countSectionsAtMilepost(pending, end);
-            if (sections >= MAX_SECTIONS_PER_PLAYER_AT_CITY) return true;
-        }
-        return false;
+        // `pending` already holds any new section the path arrived on, so
+        // nothing extra is counted for the arrival.
+        const end = (point: GridPoint) => {
+            const isLimitedCity = this.isSectionLimitedCity(point);
+            return {
+                isLimitedCity,
+                sections: isLimitedCity
+                    ? countSectionsAtMilepost(trackState?.segments ?? [], point) +
+                      countSectionsAtMilepost(this.currentSegments, point) +
+                      countSectionsAtMilepost(pending, point)
+                    : 0,
+            };
+        };
+        return isNewSectionBlockedByCityLimit(end(from), end(to), false);
     }
 
     private isSegmentInNetwork(point1: GridPoint, point2: GridPoint, trackState?: PlayerTrackState): boolean {

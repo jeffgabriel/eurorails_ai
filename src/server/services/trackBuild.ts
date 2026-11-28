@@ -12,7 +12,11 @@
  */
 
 import { TURN_BUILD_BUDGET } from "../../shared/constants/gameRules";
-import { MAX_SECTIONS_PER_PLAYER_AT_CITY } from "../../shared/services/cityEntryLimits";
+import {
+  isCitySectionLimitReached,
+  isSectionLimitedCityType,
+  MAX_SECTIONS_PER_PLAYER_AT_CITY,
+} from "../../shared/services/cityEntryLimits";
 import { getFerryEdges, getMajorCityLookup, isIntraCityEdge } from "../../shared/services/majorCityGroups";
 import {
   computeSegmentBuildCost,
@@ -425,9 +429,10 @@ export function planTrackBuild(input: TrackBuildPlanInput): TrackBuildPlan {
     }
 
     for (const [endKey, endPoint] of [[fromKey, fromPoint], [toKey, toPoint]] as const) {
-      const isLimitedCity =
-        endPoint.terrain === TerrainType.SmallCity || endPoint.terrain === TerrainType.MediumCity;
-      if (isLimitedCity && (ownSectionCounts.get(endKey) ?? 0) >= MAX_SECTIONS_PER_PLAYER_AT_CITY) {
+      if (
+        isSectionLimitedCityType(endPoint.terrain) &&
+        isCitySectionLimitReached(ownSectionCounts.get(endKey) ?? 0)
+      ) {
         throw new TrackBuildError(
           TrackBuildErrorCode.CitySectionLimit,
           `No more than ${MAX_SECTIONS_PER_PLAYER_AT_CITY} track sections may be built to the city at (${endKey})`,

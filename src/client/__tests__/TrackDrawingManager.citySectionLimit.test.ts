@@ -154,6 +154,16 @@ describe('TrackDrawingManager city section limit (#320)', () => {
     expect(exceeds(city(), neighbor(3), saved)).toBe(true);
   });
 
+  it('counts a new section the path arrived on when it leaves the city', () => {
+    createManager(TerrainType.SmallCity, TerrainType.SmallCity);
+    const two = saveTrack([section(neighbor(0), city()), section(city(), neighbor(1))]);
+    const arrival = [{ from: neighbor(2), to: city() }];
+
+    // Leaving is the third section on its own, the fourth after a new arrival.
+    expect((manager as any).exceedsCitySectionLimit(city(), neighbor(3), two)).toBe(false);
+    expect((manager as any).exceedsCitySectionLimit(city(), neighbor(3), two, arrival)).toBe(true);
+  });
+
   it('applies to a city whose milepost has ferry-port terrain (Dublin, Belfast)', () => {
     createManager(TerrainType.FerryPort, TerrainType.SmallCity);
     const three = saveTrack([
