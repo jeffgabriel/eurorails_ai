@@ -200,10 +200,13 @@ export async function onTurnChange(
       emitToGame(gameId, 'bot:turn-start', { botPlayerId: currentPlayerId, turnNumber });
 
       // Bot turn housekeeping: increment turn number, reset build cost.
-      // Same NULL default as the human increment (PlayerService.incrementTurnNumber);
-      // players are created with turn number 1, so the default is only a fallback.
+      // The NULL default is 0 here but 1 in PlayerService.incrementTurnNumber, on
+      // purpose: either way a NULL row's first turn is turn 1. Bots increment at the
+      // START of a turn (NULL -> 1), humans at the END (NULL -> 2 after turn 1). It
+      // must also match the `|| 0` read above, which the audit UPDATE and
+      // bot:turn-complete below rely on (`turnNumber + 1`).
       await db.query(
-        'UPDATE players SET current_turn_number = COALESCE(current_turn_number, 1) + 1 WHERE id = $1',
+        'UPDATE players SET current_turn_number = COALESCE(current_turn_number, 0) + 1 WHERE id = $1',
         [currentPlayerId],
       );
       await db.query(
