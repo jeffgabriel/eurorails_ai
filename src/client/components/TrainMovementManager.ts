@@ -144,26 +144,23 @@ export class TrainMovementManager {
   }
 
   /**
-   * Best-effort reversal detection when we can't compute path segments.
+   * Reversal check for when path segments can't be computed (no track data).
    *
-   * We approximate reversal as "moving opposite to the direction of the last move"
-   * using a dot product against the overall last-move vector (from -> to).
+   * A reversal is going back along the edge the train just arrived on. Without
+   * a path, that can only be recognised when the proposed target is the
+   * milepost the last move came from. Anything else is left to the server,
+   * which validates every move against the real route.
+   *
+   * This deliberately compares mileposts, not directions: on the hex grid a
+   * legal 120-degree turn points "backwards" in row/col terms (issue #320, D15).
    */
-  private isReversalByDirectionFallback(
+  private isReturnToLastMoveOrigin(
     priorPosition: Point,
     proposedTarget: Point,
     lastMove: TrackSegment
   ): boolean {
-    const lastVecRow = lastMove.to.row - lastMove.from.row;
-    const lastVecCol = lastMove.to.col - lastMove.from.col;
-    const proposedVecRow = proposedTarget.row - priorPosition.row;
-    const proposedVecCol = proposedTarget.col - priorPosition.col;
-
-    // If the last move has no direction, don't treat anything as a reversal.
-    if (lastVecRow === 0 && lastVecCol === 0) return false;
-
-    const dot = proposedVecRow * lastVecRow + proposedVecCol * lastVecCol;
-    return dot < 0;
+    return this.sameGridPosition(priorPosition, lastMove.to) &&
+           this.sameGridPosition(proposedTarget, lastMove.from);
   }
 
   private getMovementCostSegments(from: Point, to: Point, playerId: string): MovementSegment[] | null {
@@ -321,26 +318,16 @@ export class TrainMovementManager {
       const proposedFirst = proposedSegments && proposedSegments.length > 0 ? proposedSegments[0] : null;
       const lastTraversed = lastMoveSegments && lastMoveSegments.length > 0 ? lastMoveSegments[lastMoveSegments.length - 1] : null;
 
-      // Detect reversal using two methods:
-      // 1. Exact edge reversal: traversing the same edge backwards (A->B then B->A)
-      // 2. Direction change: moving in opposite direction from same starting point (A->B then A->C where C is opposite direction)
+      // A reversal is traversing the most recently-traversed edge backwards
+      // (A->B then B->A). Turning onto a different edge, however sharply, is not
+      // a reversal.
       let isReversal = false;
-      
+
       if (proposedFirst && lastTraversed) {
-        // Check for exact edge reversal
-        const isExactReversal = this.sameGridPosition(proposedFirst.from, lastTraversed.to) &&
-                                this.sameGridPosition(proposedFirst.to, lastTraversed.from);
-        
-        // Also check for direction change at the same position
-        // This handles the case where we're back at the starting position and trying to move in a different direction
-        const isDirectionChange = this.sameGridPosition(priorPosition, lastTrackSegment.from) &&
-                                   !this.sameGridPosition(point, lastTrackSegment.to) &&
-                                   this.isReversalByDirectionFallback(priorPosition, point, lastTrackSegment);
-        
-        isReversal = isExactReversal || isDirectionChange;
+        isReversal = this.sameGridPosition(proposedFirst.from, lastTraversed.to) &&
+                     this.sameGridPosition(proposedFirst.to, lastTraversed.from);
       } else {
-        // Fallback: approximate reversal by comparing directions
-        isReversal = this.isReversalByDirectionFallback(priorPosition, point, lastTrackSegment);
+        isReversal = this.isReturnToLastMoveOrigin(priorPosition, point, lastTrackSegment);
       }
 
       if (isReversal) {

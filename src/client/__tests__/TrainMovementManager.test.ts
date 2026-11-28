@@ -865,9 +865,10 @@ describe('TrainMovementManager City Direction Reversal', () => {
     expect(result.message).toContain('can only reverse at cities or ferry ports');
   });
 
-  it('prevents reversal to an intermediate point when track data is missing (fallback logic)', () => {
+  it('does not guess at a reversal when track data is missing and the target is not where the last move began', () => {
     // A -- B -- C (player previously moved from A to C in one click)
-    // With no track data, the path-based reversal check can't run; we still want to block "backward" moves.
+    // With no track data there is no path to compare edges on. Only a move straight
+    // back to the last move's origin can be recognised; the server validates the rest.
     const A = { row: 2, col: 2, x: 0, y: 0, terrain: TerrainType.Clear, id: 'A' } as GridPoint;
     const B = { row: 2, col: 3, x: 0, y: 0, terrain: TerrainType.Clear, id: 'B' } as GridPoint;
     const C = { row: 2, col: 4, x: 0, y: 0, terrain: TerrainType.Clear, id: 'C' } as GridPoint;
@@ -878,7 +879,6 @@ describe('TrainMovementManager City Direction Reversal', () => {
 
     // No updateTrackData call: this simulates missing/empty track state (MovementCostCalculator returns invalid).
 
-    // Mock terrain lookup: current position is Clear, so reversal should be blocked.
     jest.spyOn(manager as any, 'getGridPointAtPosition').mockImplementation(((row: number, col: number) => {
       if (row === C.row && col === C.col) return C;
       if (row === B.row && col === B.col) return B;
@@ -886,10 +886,85 @@ describe('TrainMovementManager City Direction Reversal', () => {
       return null;
     }) as any);
 
-    // Proposed move from C to B is a backward move relative to the last move's direction (A -> C).
-    const result = manager.canMoveTo(B);
-    expect(result.canMove).toBe(false);
-    expect(result.message).toContain('can only reverse at cities or ferry ports');
+    expect(manager.canMoveTo(B).canMove).toBe(true);
+  });
+
+  describe('sharp turns on the hex grid (#320)', () => {
+    // A 120-degree turn onto a neighbouring milepost is legal anywhere, but its
+    // row/col delta points "backwards" relative to the last move. These cases have
+    // no track data, so they exercise the check that used to compare directions.
+    function arriveAndTurn(
+      from: { row: number; col: number },
+      at: { row: number; col: number },
+      to: { row: number; col: number },
+    ): { canMove: boolean; message?: string } {
+      const point = (p: { row: number; col: number }, id: string): GridPoint =>
+        ({ ...p, x: 0, y: 0, terrain: TerrainType.Clear, id } as GridPoint);
+      const fromPoint = point(from, 'from');
+      const atPoint = point(at, 'at');
+      const toPoint = point(to, 'to');
+
+      player.trainState.position = { ...atPoint };
+      player.trainState.remainingMovement = 9;
+      player.trainState.movementHistory = [{ from: { ...fromPoint }, to: { ...atPoint }, cost: 1 }];
+
+      jest.spyOn(manager as any, 'getGridPointAtPosition').mockImplementation(((row: number, col: number) => {
+        return [fromPoint, atPoint, toPoint].find((p) => p.row === row && p.col === col) ?? null;
+      }) as any);
+
+      return manager.canMoveTo(toPoint);
+    }
+
+    it('allows a 120-degree turn from an even row', () => {
+      // Arrive heading east along row 10, then leave to the south-west neighbour.
+      const result = arriveAndTurn({ row: 10, col: 9 }, { row: 10, col: 10 }, { row: 11, col: 9 });
+      expect(result.canMove).toBe(true);
+    });
+
+    it('allows a 120-degree turn from an odd row', () => {
+      // Arrive heading west along row 11, then leave to the south-east neighbour.
+      const result = arriveAndTurn({ row: 11, col: 12 }, { row: 11, col: 11 }, { row: 12, col: 12 });
+      expect(result.canMove).toBe(true);
+    });
+
+    it('still refuses to go straight back to the milepost the train came from', () => {
+      const result = arriveAndTurn({ row: 10, col: 9 }, { row: 10, col: 10 }, { row: 10, col: 9 });
+      expect(result.canMove).toBe(false);
+      expect(result.message).toContain('can only reverse at cities or ferry ports');
+    });
+
+    it('allows a sharp turn onto a branch when track data is available', () => {
+      const from = { row: 10, col: 9, x: 0, y: 0, terrain: TerrainType.Clear, id: 'from' } as GridPoint;
+      const at = { row: 10, col: 10, x: 0, y: 0, terrain: TerrainType.Clear, id: 'at' } as GridPoint;
+      const branch = { row: 11, col: 9, x: 0, y: 0, terrain: TerrainType.Clear, id: 'branch' } as GridPoint;
+
+      player.trainState.position = { ...at };
+      player.trainState.remainingMovement = 9;
+      player.trainState.movementHistory = [{ from: { ...from }, to: { ...at }, cost: 1 }];
+
+      jest.spyOn(manager as any, 'getGridPointAtPosition').mockImplementation(((row: number, col: number) => {
+        return [from, at, branch].find((p) => p.row === row && p.col === col) ?? null;
+      }) as any);
+
+      const trackMap = new Map();
+      trackMap.set(player.id, {
+        playerId: player.id,
+        gameId: 'test-game',
+        segments: [
+          { from: { ...from }, to: { ...at }, cost: 1 },
+          { from: { ...at }, to: { ...branch }, cost: 1 },
+        ],
+        totalCost: 2,
+        turnBuildCost: 0,
+        lastBuildTimestamp: new Date(),
+      } as PlayerTrackState);
+      manager.updateTrackData(trackMap);
+
+      expect(manager.canMoveTo(branch).canMove).toBe(true);
+      // The edge just travelled is still closed.
+      player.trainState.position = { ...at };
+      expect(manager.canMoveTo(from).canMove).toBe(false);
+    });
   });
 
   it('allows reversal when movement history is empty (turn boundary scenario)', () => {
@@ -1016,7 +1091,7 @@ describe('TrainMovementManager City Direction Reversal', () => {
     expect(manager.canMoveTo(forwardPoint)).toMatchObject({ canMove: true });
   });
 
-  it('prevents reversal after undo to non-city position using lastTraversedEdge', () => {
+  it('does not treat a move away from an undone move as a reversal', () => {
     // Setup: Player moved from A to B (both Clear terrain), then undid back to A
     const pointA = { row: 5, col: 5, terrain: TerrainType.Clear, x: 100, y: 100, id: 'A' };
     const pointB = { row: 5, col: 6, terrain: TerrainType.Clear, x: 150, y: 100, id: 'B' };
@@ -1058,9 +1133,10 @@ describe('TrainMovementManager City Direction Reversal', () => {
     trackMap.set(player.id, playerTrackState);
     manager.updateTrackData(trackMap);
     
-    // Try to reverse to C (opposite direction from lastTraversedEdge A->B) - should be blocked (not at city)
+    // The undone move A->B left from A, so it says nothing about how the train
+    // arrived at A. Moving to C is not a return along a travelled edge; the server
+    // holds the train's real direction and refuses the move if it is a reversal.
     const result = manager.canMoveTo(pointC);
-    expect(result.canMove).toBe(false);
-    expect(result.message).toContain('reverse at cities');
+    expect(result.canMove).toBe(true);
   });
 }); 
