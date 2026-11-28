@@ -38,7 +38,9 @@ jest.mock('../services/moderationService', () => ({
 jest.mock('../services/ai/BotTurnTrigger', () => ({
   onTurnChange: jest.fn().mockResolvedValue(undefined),
   onHumanReconnect: jest.fn().mockResolvedValue(undefined),
-  advanceTurnAfterBot: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('../services/playerService', () => ({
+  PlayerService: { endTurnForPlayer: jest.fn().mockResolvedValue(undefined) },
 }));
 jest.mock('../services/ai/WhisperService', () => ({
   WhisperService: {},
@@ -51,12 +53,13 @@ import {
   initializeSocketIO,
   emitTurnChange,
 } from '../services/socketService';
-import { advanceTurnAfterBot } from '../services/ai/BotTurnTrigger';
+import { PlayerService } from '../services/playerService';
+import { TurnGuardError, TurnGuardErrorCode } from '../services/turnGuard';
 import { db } from '../db';
 import { createServer } from 'http';
 
 const mockDb = db as unknown as { query: jest.Mock };
-const mockAdvance = advanceTurnAfterBot as jest.Mock;
+const mockAdvance = PlayerService.endTurnForPlayer as jest.Mock;
 
 describe('Auto-Run State Management', () => {
   const gameId = 'game-1';
@@ -184,13 +187,10 @@ describe('Auto-Run in emitTurnChange', () => {
     expect(mockAdvance).not.toHaveBeenCalled();
   });
 
-  it('should auto-advance for a non-bot human with auto-run after delay', async () => {
+  it('should end the turn for a non-bot human with auto-run after delay', async () => {
     toggleAutoRun('game-1', 'player-human');
 
-    // 1st query: is_bot lookup (scheduling). 2nd query: current_player_index re-check (firing).
-    mockDb.query
-      .mockResolvedValueOnce({ rows: [{ is_bot: false }] })
-      .mockResolvedValueOnce({ rows: [{ current_player_index: 0 }] });
+    mockDb.query.mockResolvedValueOnce({ rows: [{ is_bot: false }] });
 
     emitTurnChange('game-1', 0, 'player-human');
 
@@ -200,21 +200,21 @@ describe('Auto-Run in emitTurnChange', () => {
     // Before delay: should not have been called
     expect(mockAdvance).not.toHaveBeenCalled();
 
-    // Advance past the 2000ms delay; flush the re-check db.query promise too
     jest.advanceTimersByTime(2000);
     await new Promise(process.nextTick);
-    await new Promise(process.nextTick);
 
-    expect(mockAdvance).toHaveBeenCalledWith('game-1');
+    // Goes through the end-of-turn bookkeeping path, named by player id (#336)
+    expect(mockAdvance).toHaveBeenCalledWith('game-1', 'player-human');
   });
 
-  it('should NOT auto-advance if the turn already moved on before the timer fires', async () => {
+  it('should stay quiet when the turn already moved on before the timer fires', async () => {
     toggleAutoRun('game-1', 'player-human');
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    // is_bot=false at schedule, then index has already moved to 1 by the time we re-check
-    mockDb.query
-      .mockResolvedValueOnce({ rows: [{ is_bot: false }] })
-      .mockResolvedValueOnce({ rows: [{ current_player_index: 1 }] });
+    mockDb.query.mockResolvedValueOnce({ rows: [{ is_bot: false }] });
+    mockAdvance.mockRejectedValueOnce(
+      new TurnGuardError(TurnGuardErrorCode.NotYourTurn, 'Not your turn'),
+    );
 
     emitTurnChange('game-1', 0, 'player-human');
     await new Promise(process.nextTick);
@@ -223,7 +223,9 @@ describe('Auto-Run in emitTurnChange', () => {
     await new Promise(process.nextTick);
     await new Promise(process.nextTick);
 
-    expect(mockAdvance).not.toHaveBeenCalled();
+    expect(mockAdvance).toHaveBeenCalledTimes(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   it('should NOT auto-advance if auto-run was toggled off before the timer fires', async () => {

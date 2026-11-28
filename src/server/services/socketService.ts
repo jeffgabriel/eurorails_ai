@@ -10,11 +10,12 @@ import { ChatService } from './chatService';
 import { rateLimitService } from './rateLimitService';
 import { gameChatLimitService } from './gameChatLimitService';
 import { moderationService } from './moderationService';
-import { onTurnChange as triggerBotTurn, onHumanReconnect, advanceTurnAfterBot } from './ai/BotTurnTrigger';
+import { onTurnChange as triggerBotTurn, onHumanReconnect } from './ai/BotTurnTrigger';
 import { WhisperService } from './ai/WhisperService';
 import type { WhisperSubmitPayload } from '../../shared/types/WhisperTypes';
 import { ActiveEffectManager } from './ActiveEffectManager';
 import { PlayerService } from './playerService';
+import { TurnGuardError } from './turnGuard';
 import { isUuid } from '../utils/uuid';
 import { isOriginAllowed } from '../utils/corsOrigins';
 
@@ -765,25 +766,22 @@ export function emitTurnChange(gameId: string, currentPlayerIndex: number, curre
     // Auto-run: if the current player is a non-bot human with auto-run, advance after delay
     if (isAutoRunEnabled(gameId, currentPlayerId)) {
       const scheduledPlayerId = currentPlayerId;
-      const scheduledIndex = currentPlayerIndex;
       db.query('SELECT is_bot FROM players WHERE id = $1', [scheduledPlayerId])
         .then(result => {
           if (!result.rows[0]?.is_bot && isAutoRunEnabled(gameId, scheduledPlayerId)) {
             setTimeout(async () => {
               try {
-                // Re-validate before advancing: the turn may have moved on (manual
-                // end-turn, another auto-run timer, bot pipeline in progress).
-                // Without this check the timer can advance current_player_index off
-                // a bot mid-pipeline, surfacing as "Not your turn" errors.
                 if (!isAutoRunEnabled(gameId, scheduledPlayerId)) return;
-                const check = await db.query(
-                  'SELECT current_player_index FROM games WHERE id = $1',
-                  [gameId],
-                );
-                const currentIndex = Number(check.rows[0]?.current_player_index ?? -1);
-                if (currentIndex !== scheduledIndex) return;
-                await advanceTurnAfterBot(gameId);
+                // Ends the turn exactly as the player would (#336): settles build
+                // cost, counts the turn, advances. The turn guard inside re-checks,
+                // under row locks, that it is still this player's turn — the turn
+                // may have moved on (manual end-turn, another auto-run timer, bot
+                // pipeline in progress), and advancing off a bot mid-pipeline
+                // surfaces as "Not your turn" errors.
+                await PlayerService.endTurnForPlayer(gameId, scheduledPlayerId);
               } catch (err) {
+                // The turn already moved on or the game ended: nothing to do.
+                if (err instanceof TurnGuardError) return;
                 console.error(`[socketService] Auto-run advance error for game ${gameId}:`, err);
               }
             }, AUTO_RUN_DELAY_MS);

@@ -2236,6 +2236,35 @@ describe('PlayerService Integration Tests', () => {
             expect(game.rows[0].status).toBe('active');
         });
 
+        describe('endTurnForPlayer - auto-run (#336)', () => {
+            it('should do the same bookkeeping as a manual end-turn, over several turns', async () => {
+                const { userIds, playerIds } = await createTwoPlayers();
+
+                // Round 1: P1 auto-runs, P2 ends manually.
+                const first = await PlayerService.endTurnForPlayer(gameId, playerIds[0]);
+                expect(first).toEqual({ playerId: playerIds[0], turnNumber: 2, currentPlayerIndex: 1 });
+                expect(await readState(playerIds[0])).toEqual({ index: 1, turnNumber: 2, turnBuildCost: 0, money: 43 });
+                await PlayerService.endTurnForUser(gameId, userIds[1]);
+
+                // Rounds 2 and 3: the turn number keeps counting, nothing is charged twice.
+                await PlayerService.endTurnForPlayer(gameId, playerIds[0]);
+                await PlayerService.endTurnForUser(gameId, userIds[1]);
+                await PlayerService.endTurnForPlayer(gameId, playerIds[0]);
+
+                expect(await readState(playerIds[0])).toEqual({ index: 1, turnNumber: 4, turnBuildCost: 0, money: 43 });
+            });
+
+            it('should reject a player whose turn has already moved on and change nothing', async () => {
+                const { playerIds } = await createTwoPlayers();
+
+                await expect(
+                    PlayerService.endTurnForPlayer(gameId, playerIds[1])
+                ).rejects.toMatchObject({ name: 'TurnGuardError', code: TurnGuardErrorCode.NotYourTurn });
+
+                expect(await readState(playerIds[1])).toEqual({ index: 0, turnNumber: 1, turnBuildCost: 7, money: 50 });
+            });
+        });
+
         it.each(['setup', 'completed'])('should reject ending a turn while the game is %s', async (status) => {
             const { userIds } = await createTwoPlayers();
             await db.query('UPDATE games SET status = $1 WHERE id = $2', [status, gameId]);
