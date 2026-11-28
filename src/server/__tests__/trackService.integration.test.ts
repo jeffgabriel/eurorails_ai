@@ -3,6 +3,7 @@ import { TrackService } from '../services/trackService';
 import { v4 as uuidv4 } from 'uuid';
 import '@jest/globals';
 import { TrainType } from '../../shared/types/GameTypes';
+import { createTestUser, seedPlayerTrack } from './fixtures/playerFixtures';
 
 describe('TrackService.resetTrackState', () => {
   let gameId: string;
@@ -14,10 +15,7 @@ describe('TrackService.resetTrackState', () => {
     userId = uuidv4();
     playerId = uuidv4();
 
-    await db.query(
-      'INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, $4)',
-      [userId, `user_${userId.slice(0, 8)}`, `user_${userId.slice(0, 8)}@test.local`, 'hash']
-    );
+    await createTestUser(userId);
     await db.query(
       'INSERT INTO games (id, status, current_player_index, max_players) VALUES ($1, $2, $3, $4)',
       [gameId, 'setup', 0, 6]
@@ -83,11 +81,12 @@ describe('TrackService.resetTrackState', () => {
   });
 
   it('should clear an existing track row (segments, costs, timestamp)', async () => {
-    await db.query(
-      `INSERT INTO player_tracks (game_id, player_id, segments, total_cost, turn_build_cost, last_build_timestamp)
-       VALUES ($1, $2, $3, $4, $5, NOW())`,
-      [gameId, playerId, JSON.stringify([{ from: { row: 0, col: 0 }, to: { row: 0, col: 1 } }]), 12, 7]
-    );
+    await seedPlayerTrack(gameId, playerId, {
+      segments: [{ from: { row: 0, col: 0 }, to: { row: 0, col: 1 } }],
+      totalCost: 12,
+      turnBuildCost: 7,
+      lastBuildTimestamp: 'now',
+    });
 
     const before = await db.query(
       'SELECT segments, total_cost, turn_build_cost, last_build_timestamp FROM player_tracks WHERE game_id = $1 AND player_id = $2',
