@@ -2,7 +2,7 @@
  * TurnValidator — Deterministic validation of composed turn plans against game rules.
  *
  * Sits between TurnComposer (Stage 3b) and GuardrailEnforcer (Stage 4).
- * Validates 7 hard gates. Pure synchronous logic — no LLM calls, no async.
+ * Validates the hard gates listed in `validate`. Pure synchronous logic — no LLM calls, no async.
  */
 
 import {
@@ -19,6 +19,13 @@ import {
 } from '../../../shared/types/GameTypes';
 import { TURN_BUILD_BUDGET } from '../../../shared/constants/gameRules';
 import { getMajorCityLookup } from '../../../shared/services/majorCityGroups';
+import {
+  countSectionsAtMilepost,
+  isCitySectionLimitReached,
+  isSectionLimitedCityType,
+  MAX_SECTIONS_PER_PLAYER_AT_CITY,
+} from '../../../shared/services/cityEntryLimits';
+import { TrackCostSegment } from '../../../shared/services/trackBuildCost';
 import { getHexNeighbors } from '../MapTopology';
 
 export interface HardGateResult {
@@ -51,6 +58,7 @@ export class TurnValidator {
       TurnValidator.checkMajorCityBuildLimit(steps),
       TurnValidator.checkCityEntryLimit(steps, snapshot),
       TurnValidator.checkCityEntryReservation(steps, snapshot),
+      TurnValidator.checkCitySectionLimit(steps, snapshot),
       TurnValidator.checkFerryStopRule(steps, snapshot),
       TurnValidator.checkSameCardDoubleDelivery(steps),
       TurnValidator.checkCashSufficiency(steps, context, snapshot),
@@ -260,6 +268,36 @@ export class TurnValidator {
     }
 
     return saturated;
+  }
+
+  /**
+   * No player may have more than three track sections at a small or medium
+   * city (issue #320, D17). Counts the bot's existing track plus the sections
+   * earlier in this plan; a section counts at either end. The server applies
+   * the same rule in `planTrackBuild`.
+   */
+  private static checkCitySectionLimit(steps: TurnPlan[], snapshot: WorldSnapshot): HardGateResult {
+    const planned: TrackCostSegment[] = [];
+    for (const step of steps) {
+      if (step.type !== AIActionType.BuildTrack) continue;
+      for (const seg of (step as TurnPlanBuildTrack).segments) {
+        for (const end of [seg.from, seg.to]) {
+          if (!isSectionLimitedCityType(end.terrain)) continue;
+          const sections =
+            countSectionsAtMilepost(snapshot.bot.existingSegments, end) +
+            countSectionsAtMilepost(planned, end);
+          if (isCitySectionLimitReached(sections)) {
+            return {
+              gate: 'CITY_SECTION_LIMIT',
+              passed: false,
+              detail: `Cannot build a fourth track section at the city at (${end.row},${end.col}) — ${MAX_SECTIONS_PER_PLAYER_AT_CITY} section limit reached`,
+            };
+          }
+        }
+        planned.push(seg);
+      }
+    }
+    return { gate: 'CITY_SECTION_LIMIT', passed: true };
   }
 
   /** Medium cities: 3 players max. Small cities: 2 players max. Per-city override applies. */

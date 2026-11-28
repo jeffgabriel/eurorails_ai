@@ -10,7 +10,8 @@ import {
   TrackBuildErrorCode,
   TrackBuildPlanInput,
 } from '../services/trackBuild';
-import { getMajorCityLookup } from '../../shared/services/majorCityGroups';
+import { getFerryEdges, getMajorCityLookup } from '../../shared/services/majorCityGroups';
+import { MAX_SECTIONS_PER_PLAYER_AT_CITY } from '../../shared/services/cityEntryLimits';
 import { getWaterCrossingExtraCost } from '../../shared/config/waterCrossings';
 import { TrackCostCoord, TrackCostSegment } from '../../shared/services/trackBuildCost';
 import { TerrainType } from '../../shared/types/GameTypes';
@@ -59,6 +60,43 @@ function expectRejection(run: () => unknown, code: TrackBuildErrorCode, httpStat
   expect(TrackBuildErrorCode[error.code]).toBe(TrackBuildErrorCode[code]);
   expect(error.httpStatus).toBe(httpStatus);
   expect(error.toResponseBody().code).toBe(TrackBuildErrorCode[code]);
+}
+
+/** Land mileposts next to the given one that are neither major city nor ferry port. */
+function plainNeighbors(row: number, col: number): Array<[number, number]> {
+  const grid = loadGridPoints();
+  const cities = getMajorCityLookup();
+  const ferryPorts = new Set<string>(
+    getFerryEdges().flatMap(ferry => [
+      `${ferry.pointA.row},${ferry.pointA.col}`,
+      `${ferry.pointB.row},${ferry.pointB.col}`,
+    ]),
+  );
+  return getHexNeighbors(row, col)
+    .filter(n => {
+      const key = `${n.row},${n.col}`;
+      const point = grid.get(key);
+      return !!point && point.terrain !== TerrainType.Water && !cities.has(key) && !ferryPorts.has(key);
+    })
+    .map((n): [number, number] => [n.row, n.col]);
+}
+
+/** The first milepost of the terrain with at least `minNeighbors` plain neighbours. */
+function findCity(terrain: TerrainType, minNeighbors: number): { at: [number, number]; neighbors: Array<[number, number]> } {
+  const ferryPorts = new Set<string>(
+    getFerryEdges().flatMap(ferry => [
+      `${ferry.pointA.row},${ferry.pointA.col}`,
+      `${ferry.pointB.row},${ferry.pointB.col}`,
+    ]),
+  );
+  for (const point of loadGridPoints().values()) {
+    if (point.terrain !== terrain || ferryPorts.has(`${point.row},${point.col}`)) continue;
+    const neighbors = plainNeighbors(point.row, point.col);
+    if (neighbors.length >= minNeighbors) {
+      return { at: [point.row, point.col], neighbors };
+    }
+  }
+  throw new Error(`No ${TerrainType[terrain]} milepost with ${minNeighbors} plain neighbours`);
 }
 
 describe('planTrackBuild', () => {
@@ -125,6 +163,46 @@ describe('planTrackBuild', () => {
       expect(result.cost).toBe(5);
       // Arriving in a city is not a section built out of it.
       expect(result.segments[0].majorCityStart).toBeUndefined();
+    });
+
+    describe('ferry lines that end in a city: Dublin and Belfast (#320)', () => {
+      // These two mileposts are typed "Small City" on the server grid, so a
+      // price keyed on ferry-port terrain would charge 3M and never the ferry.
+      const cases: Array<{ city: string; at: [number, number]; ferry: string; cost: number }> = [
+        { city: 'Dublin', at: [10, 24], ferry: 'Dublin_Liverpool', cost: 8 },
+        { city: 'Belfast', at: [7, 26], ferry: 'Belfast_Stranraer', cost: 4 },
+      ];
+
+      for (const { city, at, ferry, cost } of cases) {
+        it(`charges the ${cost}M ferry cost to build into ${city}, and nothing for the far port`, () => {
+          expect(loadGridPoints().get(`${at[0]},${at[1]}`)?.terrain).toBe(TerrainType.SmallCity);
+          const line = getFerryEdges().find(f => f.name === ferry);
+          expect(line?.cost).toBe(cost);
+          const ends = [line!.pointA, line!.pointB];
+          const far = ends.find(p => !(p.row === at[0] && p.col === at[1]))!;
+          expect(ends).toHaveLength(2);
+          expect(far).toBeDefined();
+
+          const [near] = plainNeighbors(at[0], at[1]);
+          const [farNeighbor] = plainNeighbors(far.row, far.col);
+          const farAt: [number, number] = [far.row, far.col];
+
+          const intoCity = plan({
+            ownSegments: track([near, near]),
+            edges: [edge(near, at)],
+          });
+          expect(intoCity.cost).toBe(cost + getWaterCrossingExtraCost(c(near[0], near[1]), c(at[0], at[1])));
+
+          // With the city end connected, the other end of the line is free.
+          const intoFarPort = plan({
+            ownSegments: track([near, at], [farNeighbor, farNeighbor]),
+            edges: [edge(farNeighbor, farAt)],
+          });
+          expect(intoFarPort.cost).toBe(
+            getWaterCrossingExtraCost(c(farNeighbor[0], farNeighbor[1]), c(far.row, far.col)),
+          );
+        });
+      }
     });
 
     it('charges a ferry line on the first port only', () => {
@@ -295,6 +373,83 @@ describe('planTrackBuild', () => {
         edges: [edge([23, 50], [24, 51]), edge([24, 51], [24, 50]), edge([24, 51], [25, 50])],
       });
       expect(arrival.segments.map(s => s.majorCityStart)).toEqual([undefined, '24,51', '24,51']);
+    });
+
+    describe('CitySectionLimit: three sections per player at a small or medium city (#320)', () => {
+      for (const terrain of [TerrainType.SmallCity, TerrainType.MediumCity]) {
+        const name = TerrainType[terrain];
+
+        it(`allows a third section at a ${name} and refuses a fourth`, () => {
+          const { at, neighbors } = findCity(terrain, 4);
+          const [n1, n2, n3, n4] = neighbors;
+
+          const third = plan({
+            ownSegments: track([n1, at], [at, n2]),
+            edges: [edge(at, n3)],
+          });
+          expect(third.segments).toHaveLength(1);
+
+          expectRejection(
+            () => plan({
+              ownSegments: track([n1, at], [at, n2], [at, n3]),
+              edges: [edge(at, n4)],
+            }),
+            TrackBuildErrorCode.CitySectionLimit,
+            409,
+          );
+        });
+
+        it(`counts sections built into a ${name} as well as out of it`, () => {
+          const { at, neighbors } = findCity(terrain, 4);
+          const [n1, n2, n3, n4] = neighbors;
+
+          // n4 is on the player's network; the section runs INTO the city.
+          expectRejection(
+            () => plan({
+              ownSegments: track([n1, at], [n2, at], [n3, at], [n4, n4]),
+              edges: [edge(n4, at)],
+            }),
+            TrackBuildErrorCode.CitySectionLimit,
+            409,
+          );
+        });
+
+        it(`counts sections planned earlier in the same build at a ${name}`, () => {
+          const { at, neighbors } = findCity(terrain, 4);
+          const [n1, n2, n3, n4] = neighbors;
+
+          expectRejection(
+            () => plan({
+              ownSegments: track([n1, at]),
+              edges: [edge(at, n2), edge(at, n3), edge(at, n4)],
+            }),
+            TrackBuildErrorCode.CitySectionLimit,
+            409,
+          );
+        });
+      }
+
+      it('does not count other players\' sections at the city', () => {
+        const { at, neighbors } = findCity(TerrainType.SmallCity, 4);
+        const [n1, n2, n3, n4] = neighbors;
+
+        const result = plan({
+          ownSegments: track([n4, n4]),
+          otherPlayersSegments: track([n1, at], [n2, at], [n3, at]),
+          edges: [edge(n4, at)],
+        });
+        expect(result.segments).toHaveLength(1);
+      });
+
+      it('does not limit sections at a major city milepost', () => {
+        // Three sections already touch Berlin (24,51); a fourth is still legal.
+        const result = plan({
+          ownSegments: track([[24, 51], [24, 50]], [[24, 51], [23, 50]], [[24, 50], [25, 50]]),
+          edges: [edge([25, 50], [24, 51])],
+        });
+        expect(result.segments).toHaveLength(1);
+        expect(MAX_SECTIONS_PER_PLAYER_AT_CITY).toBe(3);
+      });
     });
 
     it('TurnBudgetExceeded when the turn total would pass 20M', () => {

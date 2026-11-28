@@ -272,7 +272,7 @@ src/
 └── shared/              # Shared code (client + server)
     ├── config/          # Shared configuration (terrain costs, water crossings)
     ├── constants/       # Game rule constants
-    ├── services/        # Shared services (TrackBuildingService)
+    ├── services/        # Shared services (trackBuildCost, cityEntryLimits)
     └── types/           # TypeScript types (GameTypes, TrackTypes, etc.)
 ```
 

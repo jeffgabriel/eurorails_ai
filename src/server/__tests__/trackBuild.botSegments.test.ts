@@ -1,8 +1,9 @@
 import { computeBuildSegments } from '../services/ai/computeBuildSegments';
-import { _resetCache } from '../services/MapTopology';
+import { findBuildPath } from '../services/ai/pathfinding/findBuildPath';
+import { _resetCache, getHexNeighbors, loadGridPoints } from '../services/MapTopology';
 import { planTrackBuild, TrackBuildEdge, TrackBuildPlan } from '../services/trackBuild';
 import { getFerryEdges, getMajorCityGroups } from '../../shared/services/majorCityGroups';
-import { TrackSegment } from '../../shared/types/GameTypes';
+import { TerrainType, TrackSegment } from '../../shared/types/GameTypes';
 
 /**
  * Bots build through the same validation as humans (#308). The executor tests
@@ -55,6 +56,95 @@ describe('bot-built segments pass the server build rules', () => {
       return `${describeBuild(label, segments)} — ${(error as Error).message}`;
     }
   }
+
+  describe('three sections per player at a small or medium city (#320)', () => {
+    type Coord = { row: number; col: number };
+    const key = (p: Coord): string => `${p.row},${p.col}`;
+    const adjacent = (a: Coord, b: Coord): boolean =>
+      getHexNeighbors(a.row, a.col).some(n => n.row === b.row && n.col === b.col);
+
+    /**
+     * A city of the given terrain where the bot holds three sections, plus a
+     * fourth neighbour (`target`) that touches the bot's track only at the
+     * city and at one of the three held neighbours.
+     */
+    function findFullCity(terrain: TerrainType): { city: Coord; existing: TrackSegment[]; target: Coord } {
+      const grid = loadGridPoints();
+      const majorCityKeys = new Set<string>(
+        groups.flatMap(g => [g.center, ...g.outposts].map(p => `${p.row},${p.col}`)),
+      );
+      const ferryKeys = new Set<string>(getFerryEdges().flatMap(f => [key(f.pointA), key(f.pointB)]));
+      const isPlain = (p: Coord): boolean => {
+        const point = grid.get(key(p));
+        return !!point && point.terrain === TerrainType.Clear && !majorCityKeys.has(key(p)) && !ferryKeys.has(key(p));
+      };
+      for (const point of grid.values()) {
+        if (point.terrain !== terrain || ferryKeys.has(key(point))) continue;
+        const city: Coord = { row: point.row, col: point.col };
+        const neighbors = getHexNeighbors(city.row, city.col).filter(isPlain);
+        if (neighbors.length < 4) continue;
+        for (const target of neighbors) {
+          const beside = neighbors.find(n => n !== target && adjacent(n, target));
+          if (!beside) continue;
+          const others = neighbors.filter(n => n !== target && n !== beside).slice(0, 2);
+          const end = (p: Coord, t: TerrainType): TrackSegment['from'] => ({ x: 0, y: 0, row: p.row, col: p.col, terrain: t });
+          const existing = [beside, ...others].map((n: Coord): TrackSegment => ({
+            from: end(n, TerrainType.Clear),
+            to: end(city, terrain),
+            cost: 3,
+          }));
+          return { city, existing, target };
+        }
+      }
+      throw new Error(`No ${TerrainType[terrain]} fits this test`);
+    }
+
+    const touches = (seg: TrackSegment, p: Coord): boolean =>
+      (seg.from.row === p.row && seg.from.col === p.col) || (seg.to.row === p.row && seg.to.col === p.col);
+
+    for (const terrain of [TerrainType.SmallCity, TerrainType.MediumCity]) {
+      it(`the bot's builder routes around a full ${TerrainType[terrain]} and the server accepts the build`, () => {
+        const { city, existing, target } = findFullCity(terrain);
+
+        const segments = computeBuildSegments([], existing, 20, 20, undefined, [target]);
+
+        expect(segments.length).toBeGreaterThan(0);
+        expect(segments.some(seg => touches(seg, city))).toBe(false);
+        expect(segments[segments.length - 1].to).toMatchObject(target);
+        expect(check('around a full city', segments, existing)).toBeNull();
+      });
+
+      it(`the shared path-finder does not leave a full ${TerrainType[terrain]} on new track`, () => {
+        const { city, existing, target } = findFullCity(terrain);
+        const existingEdges = new Set<string>();
+        const existingNodes = new Set<string>();
+        for (const seg of existing) {
+          existingEdges.add(`${key(seg.from)}-${key(seg.to)}`);
+          existingEdges.add(`${key(seg.to)}-${key(seg.from)}`);
+          existingNodes.add(key(seg.from));
+          existingNodes.add(key(seg.to));
+        }
+
+        const result = findBuildPath(city, target, existingEdges, existingNodes, new Set<string>(), {
+          applyParallelPenalty: false,
+        });
+
+        expect(result.path.length).toBeGreaterThan(2);
+        expect(result.segments.some(seg => touches(seg, city))).toBe(false);
+      });
+    }
+
+    it('the server refuses a fourth section the bot might otherwise send', () => {
+      const { city, existing, target } = findFullCity(TerrainType.SmallCity);
+      const direct: TrackSegment = {
+        from: { x: 0, y: 0, row: city.row, col: city.col, terrain: TerrainType.SmallCity },
+        to: { x: 0, y: 0, row: target.row, col: target.col, terrain: TerrainType.Clear },
+        cost: 1,
+      };
+
+      expect(check('fourth section', [direct], existing)).toMatch(/3 track sections/);
+    });
+  });
 
   it('cold-start builds from every major city, untargeted and targeted', () => {
     const problems: string[] = [];
