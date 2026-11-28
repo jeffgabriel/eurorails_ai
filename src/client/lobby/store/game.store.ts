@@ -307,7 +307,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         cardType: payload.card.type,
         drawingPlayerId: payload.drawingPlayerId,
         drawingPlayerName: payload.drawingPlayerName,
-        expiresAfterTurnNumber: 0, // Unknown from payload; HUD shows "active" as fallback
+        expiresAfterTurnNumber: 0, // Unknown from payload; the HUD does not use it
         affectedZone: payload.affectedZone,
         effectSummary: payload.effectSummary,
       });

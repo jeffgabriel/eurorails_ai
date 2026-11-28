@@ -1980,7 +1980,11 @@ export class PlayerHandScene extends Phaser.Scene {
       this.unsubActiveEffects = null;
     }
 
-    this.activeEffectHUD = new ActiveEffectHUD(this);
+    this.activeEffectHUD = new ActiveEffectHUD(this, {
+      getPlayerName: (playerId: string): string | undefined =>
+        this.gameState?.players?.find((p) => p.id === playerId)?.name,
+      getLocalPlayerId: (): string | null => this.gameStateService?.getLocalPlayerId() ?? null,
+    });
 
     // Initial render with current store state
     const initialEffects = useGameStore.getState().activeEffects;

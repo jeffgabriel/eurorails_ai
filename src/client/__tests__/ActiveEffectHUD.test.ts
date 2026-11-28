@@ -213,28 +213,54 @@ describe('ActiveEffectHUD', () => {
   });
 
   describe('updateEffects — duration formatting', () => {
-    it('shows "active" when no current turn number provided', () => {
-      hud.updateEffects([makeEffect({ expiresAfterTurnNumber: 5 })]);
-      const textContent = scene._textObjects.map((t) => t.text);
-      expect(textContent.some((t) => t.includes('active'))).toBe(true);
+    const rowTexts = (): string[] => scene._textObjects.map((t) => t.text);
+
+    const hudWithPlayers = (
+      players: Record<string, string>,
+      localPlayerId: string | null,
+    ): ActiveEffectHUD =>
+      new ActiveEffectHUD(scene as unknown as Phaser.Scene, {
+        getPlayerName: (playerId: string): string | undefined => players[playerId],
+        getLocalPlayerId: (): string | null => localPlayerId,
+      });
+
+    it('names the drawing player whose next turn ends the effect', () => {
+      hud.updateEffects([makeEffect({ drawingPlayerName: 'Alice' })]);
+      expect(rowTexts()).toContain("❄️ Snow - until end of Alice's next turn");
     });
 
-    it('shows "1 turn" when one turn remains', () => {
-      hud.updateEffects([makeEffect({ expiresAfterTurnNumber: 5 })], 4);
-      const textContent = scene._textObjects.map((t) => t.text);
-      expect(textContent.some((t) => t.includes('1 turn'))).toBe(true);
+    it('shows "active" when the drawing player is unknown', () => {
+      hud.updateEffects([makeEffect({ drawingPlayerName: undefined })]);
+      expect(rowTexts()).toContain('❄️ Snow - active');
     });
 
-    it('shows "2 turns" when two turns remain', () => {
-      hud.updateEffects([makeEffect({ expiresAfterTurnNumber: 5 })], 3);
-      const textContent = scene._textObjects.map((t) => t.text);
-      expect(textContent.some((t) => t.includes('2 turns'))).toBe(true);
+    it('resolves the name from game state when the effect carries none (reconnect)', () => {
+      hud = hudWithPlayers({ 'player-1': 'Bob' }, 'player-2');
+      hud.updateEffects([makeEffect({ drawingPlayerName: undefined })]);
+      expect(rowTexts()).toContain("❄️ Snow - until end of Bob's next turn");
     });
 
-    it('shows "expiring" when turns left is zero or negative', () => {
-      hud.updateEffects([makeEffect({ expiresAfterTurnNumber: 3 })], 4);
-      const textContent = scene._textObjects.map((t) => t.text);
-      expect(textContent.some((t) => t.includes('expiring'))).toBe(true);
+    it('prefers the current game-state name over the name captured at draw time', () => {
+      hud = hudWithPlayers({ 'player-1': 'Renamed' }, 'player-2');
+      hud.updateEffects([makeEffect({ drawingPlayerName: 'Alice' })]);
+      expect(rowTexts()).toContain("❄️ Snow - until end of Renamed's next turn");
+    });
+
+    it('says "your next turn" when the local player drew the card', () => {
+      hud = hudWithPlayers({ 'player-1': 'Alice' }, 'player-1');
+      hud.updateEffects([makeEffect()]);
+      expect(rowTexts()).toContain('❄️ Snow - until end of your next turn');
+    });
+
+    it('falls back to the effect name when game state does not know the player', () => {
+      hud = hudWithPlayers({}, null);
+      hud.updateEffects([makeEffect({ drawingPlayerName: 'Alice' })]);
+      expect(rowTexts()).toContain("❄️ Snow - until end of Alice's next turn");
+    });
+
+    it('truncates long player names', () => {
+      hud.updateEffects([makeEffect({ drawingPlayerName: 'Bartholomew the Great' })]);
+      expect(rowTexts()).toContain("❄️ Snow - until end of Bartholomew t…'s next turn");
     });
   });
 
