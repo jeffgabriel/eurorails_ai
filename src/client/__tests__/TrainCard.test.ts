@@ -124,6 +124,23 @@ describe("TrainCard", () => {
     );
   });
 
+  it("should attach load tokens to the card container at the slot's local position", () => {
+    // Tokens must be direct local children of the card container so they keep
+    // following it when the hand panel is laid out or swiped on narrow screens.
+    const trainContainer = mockScene.rexUI.add.container.mock.results[0].value;
+    const [slotX, slotY] = mockScene.add.rectangle.mock.calls[0];
+    mockPlayer.trainState.loads = [LoadType.Coal];
+    trainContainer.addLocal.mockClear();
+
+    trainCard.updateLoads();
+
+    expect(mockScene.add.circle).toHaveBeenCalledWith(slotX, slotY, 14, 0xffffff);
+    expect(mockScene.add.image).toHaveBeenCalledWith(slotX, slotY, "loadtoken-coal");
+    expect(trainContainer.addLocal).toHaveBeenCalledTimes(2);
+    // No nested token container: only the card's own container exists.
+    expect(mockScene.rexUI.add.container).toHaveBeenCalledTimes(1);
+  });
+
   it("should clean up resources on destroy", () => {
     const trainContainer = mockScene.rexUI.add.container.mock.results[0].value;
     trainCard.destroy();
