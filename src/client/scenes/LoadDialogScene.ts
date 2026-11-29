@@ -455,10 +455,6 @@ export class LoadDialogScene extends Scene {
                 const reason = delivered && 'reason' in delivered ? delivered.reason : 'Failed to deliver load';
                 throw new Error(reason);
             }
-            
-            // #region agent log
-            fetch('http://127.0.0.1:7242/ingest/ee63971d-7078-4c66-a767-c90c475dbcfc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:'debug-session',runId:'hand-bug-pre',hypothesisId:'H18',location:'LoadDialogScene.ts:handleLoadDelivery',message:'after deliverLoad',data:{playerId:this.player?.id,localPlayerId:this.playerStateService.getLocalPlayerId?.(),sameRef:this.player===this.playerStateService.getLocalPlayer(),dialogHandIds:Array.isArray(this.player?.hand)?this.player.hand.map((c:any)=>c?.id).filter((v:any)=>typeof v==="number"):[],serviceHandIds:Array.isArray(this.playerStateService.getLocalPlayer()?.hand)?this.playerStateService.getLocalPlayer()!.hand.map((c:any)=>c?.id).filter((v:any)=>typeof v==="number"):[]},timestamp:Date.now()})}).catch(()=>{});
-            // #endregion agent log
 
             // All API calls succeeded - state is already updated by PlayerStateService
             // (since it updates this.localPlayer which is a reference to this.player)

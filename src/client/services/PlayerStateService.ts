@@ -518,10 +518,6 @@ export class PlayerStateService {
             return null;
         }
 
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/ee63971d-7078-4c66-a767-c90c475dbcfc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:'debug-session',runId:'hand-bug-pre',hypothesisId:'H16',location:'PlayerStateService.ts:deliverLoad',message:'deliverLoad start',data:{localPlayerId:this.localPlayerId,cardId,handIds:Array.isArray(this.localPlayer.hand)?this.localPlayer.hand.map((c:any)=>c?.id).filter((v:any)=>typeof v==="number"):[],money:this.localPlayer.money},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion agent log
-
         try {
             const response = await authenticatedFetch(`${config.apiBaseUrl}/api/players/deliver-load`, {
                 method: 'POST',
