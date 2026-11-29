@@ -31,6 +31,7 @@ import { GameSocketCoordinator } from "../services/GameSocketCoordinator";
 import type { RefreshSpriteUpdate } from "../services/PlayerStateService";
 import { BotTurnPresenter, BotTurnCompletePayload, BotDisplay } from "../components/BotTurnPresenter";
 import { diag } from "../utils/deviceDiagnostics";
+import { gameLoadErrorMessage } from "../utils/gameLoadErrors";
 
 export class GameScene extends Phaser.Scene {
   // Main containers
@@ -263,7 +264,16 @@ export class GameScene extends Phaser.Scene {
     };
     this.gameStateService.onTurnChange(this.turnChangeListener);
     
-    await this.loadService.loadInitialState();
+    try {
+      await this.loadService.loadInitialState(this.gameState.id);
+    } catch (error) {
+      // The game cannot be shown without its load state (e.g. the server says
+      // this user is not a player). Hand over to SetupScene's error screen
+      // rather than leaving a half-built board and an unhandled rejection.
+      console.error('[GameScene] Failed to load game', { gameId: this.gameState.id, error });
+      this.scene.start('SetupScene', { errorMessage: gameLoadErrorMessage(error) });
+      return;
+    }
 
     // Socket.IO is the primary transport for real-time updates; polling is the fallback.
     // GameSocketCoordinator owns the connect-or-poll decision, every game socket

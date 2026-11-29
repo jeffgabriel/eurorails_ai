@@ -149,7 +149,35 @@ describe('LoadService server updates (#310)', () => {
     // LoadService is a singleton; build a fresh one per test.
     (LoadService as unknown as { instance: LoadService | undefined }).instance = undefined;
     loadService = LoadService.getInstance();
-    await loadService.loadInitialState();
+    await loadService.loadInitialState('game-1');
+  });
+
+  it('asks for the dropped loads of the game it was given, ignoring localStorage', async () => {
+    localStorage.setItem('eurorails.currentGame', JSON.stringify({ id: 'stale-game' }));
+    (LoadService as unknown as { instance: LoadService | undefined }).instance = undefined;
+
+    await LoadService.getInstance().loadInitialState('game-1');
+
+    expect(api.getDroppedLoads).toHaveBeenLastCalledWith('game-1');
+    localStorage.removeItem('eurorails.currentGame');
+  });
+
+  it('reloads and discards the previous game\'s chips when given a different game', async () => {
+    (api.getDroppedLoads as jest.Mock).mockResolvedValue([{ city_name: 'Paris', type: LoadType.Cars }]);
+
+    await loadService.loadInitialState('game-2');
+
+    expect(api.getDroppedLoads).toHaveBeenLastCalledWith('game-2');
+    expect(countAt('Berlin', LoadType.Steel)).toBe(0);
+    expect(countAt('Paris', LoadType.Cars)).toBe(1);
+  });
+
+  it('does not refetch when asked for the game it already holds', async () => {
+    (api.getDroppedLoads as jest.Mock).mockClear();
+
+    await loadService.loadInitialState('game-1');
+
+    expect(api.getDroppedLoads).not.toHaveBeenCalled();
   });
 
   const countAt = (city: string, loadType: LoadType): number =>
