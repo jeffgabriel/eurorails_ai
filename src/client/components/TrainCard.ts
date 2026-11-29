@@ -7,7 +7,8 @@ export class TrainCard {
   private container: any;
   private player: Player;
   private loadSlots: Phaser.GameObjects.Rectangle[] = [];
-  private loadTokens: Phaser.GameObjects.Container[] = [];
+  private loadSlotLocalPositions: { x: number; y: number }[] = [];
+  private loadTokens: Phaser.GameObjects.GameObject[] = [];
   private trainCard: Phaser.GameObjects.Image;
   private cardOffsetX: number = 0;
   private cardOffsetY: number = 0;
@@ -74,10 +75,16 @@ export class TrainCard {
     const startX = 51;  // About 1/3 across the card width (top-left-based)
     const startY = 185; // Lowered to match circle position in bottom portion (top-left-based)
     
+    this.loadSlotLocalPositions = [];
     for (let i = 0; i < capacity; i++) {
+      const local = {
+        x: this.cardOffsetX + startX + (slotSize + padding) * i,
+        y: this.cardOffsetY + startY,
+      };
+      this.loadSlotLocalPositions.push(local);
       const slot = this.scene.add.rectangle(
-        this.cardOffsetX + startX + (slotSize + padding) * i,
-        this.cardOffsetY + startY,
+        local.x,
+        local.y,
         slotSize,
         slotSize,
         0x444444,
@@ -102,36 +109,27 @@ export class TrainCard {
         // When occupied, make slot fully transparent
         slot.setFillStyle(0x444444, 0);
         
-        // Create a container for the token and its background
-        // IMPORTANT: Avoid NaN propagation from ContainerLite world/local transforms:
-        // - Create at (0,0) so addLocal doesn't subtract undefined coords
-        // - Add children at explicit local (0,0)
-        // - Add to main TrainCard container
-        // - Then set tokenContainer's *local* position to the slot's local coords
-        const tokenContainer = (this.scene as any).rexUI.add.container({ x: 0, y: 0 });
-        tokenContainer.setSize(1, 1);
-        
-        // Add white circular background - increased radius
-        const background = this.scene.add.circle(0, 0, 14, 0xffffff);
-        tokenContainer.addLocal(background);
-        
-        // Create load token sprite
+        // Add the token pieces straight to the card container at the slot's
+        // *local* coordinates. ContainerLite re-derives child world positions
+        // from their local state whenever the card moves (sizer layout, the
+        // narrow-screen swipe scroll, slide tweens), so anything positioned in
+        // world space after addLocal is thrown away on the next move.
+        const local = this.loadSlotLocalPositions[index];
+
+        // White circular background
+        const background = this.scene.add.circle(local.x, local.y, 14, 0xffffff);
+
+        // Load token sprite, scaled to fit in the slot
         const loadToken = this.scene.add.image(
-          0,
-          0,
+          local.x,
+          local.y,
           `loadtoken-${currentLoads[index].toLowerCase()}`
         );
-        
-        // Scale the token to fit in the slot
-        loadToken.setScale(0.25); // Slightly increased scale to match larger circle
-        
-        // Add token to container
-        tokenContainer.addLocal(loadToken);
-        
-        // Add token container to tracking array and main container
-        this.loadTokens.push(tokenContainer);
-        this.container.addLocal(tokenContainer);
-        tokenContainer.setPosition(slot.x, slot.y);
+        loadToken.setScale(0.25);
+
+        this.loadTokens.push(background, loadToken);
+        this.container.addLocal(background);
+        this.container.addLocal(loadToken);
       } else {
         // Empty slot
         slot.setFillStyle(0x444444, 0.3);
@@ -171,7 +169,7 @@ export class TrainCard {
       
       // Create new slots
       this.createLoadSlots(capacity);
-      this.loadSlots.forEach(slot => this.container.add(slot));
+      this.loadSlots.forEach(slot => this.container.addLocal(slot));
       
       // Update loads to show tokens in new slots
       this.updateLoads();
