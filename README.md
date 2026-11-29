@@ -71,6 +71,24 @@ This will start:
 - Frontend development server at http://localhost:3000
 - Backend server at http://localhost:8080
 
+### Testing on an Android emulator
+
+With `npm run dev` running, test the game in Chrome on an Android Studio emulator:
+```bash
+npm run dev:android
+```
+
+This uses a running emulator or starts the newest virtual device, forwards ports 3000 and 3001 into it so `http://localhost:3000` works there unchanged, and opens the game in the emulator's Chrome. Log in on the emulator as usual.
+
+Leave the command running. Chrome on recent emulator images shows WebGL canvases as black, so the script keeps the game's tabs on Phaser's Canvas renderer for as long as it runs. That makes the emulator good for layout and touch testing, but it is not the WebGL path real phones use.
+
+Options, passed after `--`:
+- `--avd <name>`: start a specific virtual device (or set `ANDROID_AVD`)
+- `--webgl`: leave WebGL on and exit after setting up the ports
+- `--no-open`: do not open Chrome
+
+Requires the Android SDK (`ANDROID_HOME`, or the default Android Studio location).
+
 ## Building for Production
 
 Build the application:

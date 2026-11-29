@@ -12,6 +12,7 @@
     "dev:server": "npx nodemon",
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
     "dev:test": "NODE_ENV=development DB_ENV=test npm run dev",
+    "dev:android": "node scripts/android-emulator.mjs",
     "test:all": "NODE_ENV=test RUN_INTEGRATION_TESTS=true DB_ENV=test npm test",
     "test": "jest",
     "test:unit": "jest --selectProjects client server shared",
