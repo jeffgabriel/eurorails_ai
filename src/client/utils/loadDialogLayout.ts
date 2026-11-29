@@ -88,7 +88,9 @@ function buildWideSections(
   rowCounts: LoadDialogRowCounts,
 ): { sections: Array<LoadDialogSectionLayout | null>; contentHeight: number } {
   const innerWidth = panelWidth - 2 * PADDING;
-  const columnWidth = (innerWidth - 2 * WIDE_COLUMN_GAP) / 3;
+  // One column per section, so adding a section keeps every column inside the panel.
+  const columnCount = SECTION_ORDER.length;
+  const columnWidth = (innerWidth - (columnCount - 1) * WIDE_COLUMN_GAP) / columnCount;
   const buttonWidth = Math.min(WIDE_BUTTON_MAX_WIDTH, columnWidth);
   const rowPitch = WIDE_BUTTON_HEIGHT + WIDE_ROW_GAP;
   let contentHeight = 0;
