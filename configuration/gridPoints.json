@@ -7096,6 +7096,14 @@
     "Ocean": null
   },
   {
+    "Id": "cb8f79b3-2127-446f-b651-547725ffa764",
+    "Type": "Milepost",
+    "Name": null,
+    "GridX": 37,
+    "GridY": 25,
+    "Ocean": null
+  },
+  {
     "Id": "1b300a25-bc9b-4cd6-b8dd-3c3cf91869e9",
     "Type": "Milepost",
     "Name": null,
