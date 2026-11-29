@@ -388,7 +388,7 @@ export class GameSocketCoordinator {
         trackManager.drawAllTracks();
       }
 
-      await deps.loadService.loadInitialState();
+      await deps.loadService.loadInitialState(this.gameId);
       deps.onUIRefresh();
     } catch (error) {
       console.error('[GameSocketCoordinator] Socket resync failed:', error);

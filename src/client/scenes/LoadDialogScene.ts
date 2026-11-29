@@ -81,7 +81,7 @@ export class LoadDialogScene extends Scene {
     async create() {
         try {
             // Ensure LoadService is initialized before proceeding
-            await this.loadService.loadInitialState();
+            await this.loadService.loadInitialState(this.gameState.id);
 
             // Keep input focused on this scene while open
             this.input.setTopOnly(true);

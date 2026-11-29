@@ -5,6 +5,7 @@ import { DemandDeckService } from '../../shared/services/DemandDeckService';
 import { DemandCard } from '../../shared/types/DemandCard';
 import { config } from '../config/apiConfig';
 import { authenticatedFetch } from '../services/authenticatedFetch';
+import { gameLoadErrorMessage } from '../utils/gameLoadErrors';
 export class SetupScene extends Phaser.Scene {
     private gameState: FullGameState;
     private errorText?: Phaser.GameObjects.Text;
@@ -42,7 +43,13 @@ export class SetupScene extends Phaser.Scene {
         
     }
 
-    init(data: { gameState?: FullGameState; gameId?: string }) {
+    init(data: { gameState?: FullGameState; gameId?: string; errorMessage?: string }) {
+        // Another scene found the game unusable and handed over a message to show.
+        if (data.errorMessage) {
+            this.pendingInitErrorMessage = data.errorMessage;
+            return;
+        }
+
         // Prefer explicit init param; fall back to URL (important on refresh)
         const effectiveGameId = data.gameId ?? this.getGameIdFromUrl();
 
@@ -95,8 +102,12 @@ export class SetupScene extends Phaser.Scene {
             }
 
             if (!response.ok) {
+                // Not being a player, a bad id and an expired session are expected
+                // outcomes of following a link; say so plainly.
                 const text = await response.text().catch(() => '');
-                throw new Error(`Failed to fetch game state (${response.status}) ${text ? `- ${text}` : ''}`);
+                console.warn('[SetupScene] Game could not be loaded', { gameId, status: response.status, body: text });
+                this.showErrorMessage(gameLoadErrorMessage(response.status));
+                return;
             }
 
             const gameState = await response.json();
@@ -114,9 +125,7 @@ export class SetupScene extends Phaser.Scene {
             
         } catch (error) {
             console.error('Error loading specific game:', error);
-            // Show error message to user
-            const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
-            this.showErrorMessage(`Failed to load game: ${errorMessage}`);
+            this.showErrorMessage(gameLoadErrorMessage(error));
         }
         
         // If we can't load the specific game, error handling already occurred
@@ -319,7 +328,7 @@ export class SetupScene extends Phaser.Scene {
         ).setOrigin(0.5);
 
         // Add title
-        this.add.text(this.scale.width / 2, 50, 'Game Setup', {
+        this.add.text(this.scale.width / 2, 50, 'Unable to open game', {
             color: '#000000',
             fontSize: '32px'
         }).setOrigin(0.5);

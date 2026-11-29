@@ -25,6 +25,15 @@ router.get('/:gameId', authenticateToken, async (req, res) => {
             });
         }
 
+        // A malformed id can never name a game; answer like an unknown one
+        // instead of letting the uuid cast fail in the query below.
+        if (!isUuid(gameId)) {
+            return res.status(404).json({
+                error: 'GAME_NOT_FOUND',
+                details: 'Game not found'
+            });
+        }
+
         // Validate game exists and is available (do not depend on lobby flow for this)
         const gameResult = await db.query(
             'SELECT status FROM games WHERE id = $1',

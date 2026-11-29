@@ -5,6 +5,7 @@ export class LoadService {
   private static instance: LoadService;
   private loadStates: Map<string, LoadState> = new Map();
   private isLoaded: boolean = false;
+  private loadedGameId: string | null = null;
   private droppedLoads: Map<string, LoadType[]> = new Map(); // city name -> array of load types
 
   private constructor() {}
@@ -16,50 +17,38 @@ export class LoadService {
     return LoadService.instance;
   }
 
-  private getGameIdFromStorage(): string | null {
-    try {
-      const gameStr = localStorage.getItem('eurorails.currentGame');
-      if (!gameStr) {
-        return null;
-      }
-      const game = JSON.parse(gameStr);
-      return game?.id || null;
-    } catch (error) {
-      console.warn('Failed to parse gameId from localStorage:', error);
-      return null;
-    }
-  }
-
-  public async loadInitialState(): Promise<void> {
-    if (this.isLoaded) {
+  /**
+   * Load tray and dropped-load state for the given game. The id must come from
+   * the game actually being displayed, never from localStorage: that key is
+   * shared across tabs and can name a game this user is not a player in.
+   */
+  public async loadInitialState(gameId: string): Promise<void> {
+    if (this.isLoaded && this.loadedGameId === gameId) {
       return;
     }
 
-    try {
-      // Get gameId from localStorage
-      const gameId = this.getGameIdFromStorage();
-      
-      const [states, droppedLoads] = await Promise.all([
-        api.getLoadState(),
-        api.getDroppedLoads(gameId || undefined)
-      ]);
-      
-      // Initialize the load states map
-      states.forEach(state => {
-        this.loadStates.set(state.loadType, state);
-      });
+    const [states, droppedLoads] = await Promise.all([
+      api.getLoadState(),
+      api.getDroppedLoads(gameId),
+    ]);
 
-      // Initialize dropped loads map - group by city
-      droppedLoads.forEach(drop => {
-        const cityLoads = this.droppedLoads.get(drop.city_name) || [];
-        cityLoads.push(drop.type);
-        this.droppedLoads.set(drop.city_name, cityLoads);
-      });
-      
-      this.isLoaded = true;
-    } catch (error) {
-      throw error;
-    }
+    // Replace, rather than merge into, whatever a previous game left behind
+    this.loadStates.clear();
+    this.droppedLoads.clear();
+
+    states.forEach(state => {
+      this.loadStates.set(state.loadType, state);
+    });
+
+    // Group dropped loads by city
+    droppedLoads.forEach(drop => {
+      const cityLoads = this.droppedLoads.get(drop.city_name) || [];
+      cityLoads.push(drop.type);
+      this.droppedLoads.set(drop.city_name, cityLoads);
+    });
+
+    this.loadedGameId = gameId;
+    this.isLoaded = true;
   }
 
   public getCityLoadDetails(city: string): Array<{ loadType: LoadType; count: number }> {
