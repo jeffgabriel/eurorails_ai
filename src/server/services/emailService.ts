@@ -89,12 +89,16 @@ class ResendEmailService implements EmailService {
     }
     
     try {
-      await this.resend.emails.send({
+      // The Resend SDK reports API failures in `error` instead of throwing.
+      const { error } = await this.resend.emails.send({
         from: this.fromEmail,
         to: email,
         subject: 'Verify your EuroRails email address',
         html: getVerificationEmailHtml(username, verificationUrl),
       });
+      if (error) {
+        throw new Error(`${error.name}: ${error.message}`);
+      }
       console.log(`[Email] Verification email sent to ${email}`);
     } catch (error) {
       console.error(`[Email] Failed to send verification email to ${email}:`, error);
