@@ -5,6 +5,8 @@ export class LoadService {
   private static instance: LoadService;
   private loadStates: Map<string, LoadState> = new Map();
   private isLoaded: boolean = false;
+  // Which game the cached state below belongs to. A cache key, not an identity:
+  // this singleton serves whichever game is on screen and reloads when it changes.
   private loadedGameId: string | null = null;
   private droppedLoads: Map<string, LoadType[]> = new Map(); // city name -> array of load types
 
@@ -34,18 +36,10 @@ export class LoadService {
 
     // Replace, rather than merge into, whatever a previous game left behind
     this.loadStates.clear();
-    this.droppedLoads.clear();
-
     states.forEach(state => {
       this.loadStates.set(state.loadType, state);
     });
-
-    // Group dropped loads by city
-    droppedLoads.forEach(drop => {
-      const cityLoads = this.droppedLoads.get(drop.city_name) || [];
-      cityLoads.push(drop.type);
-      this.droppedLoads.set(drop.city_name, cityLoads);
-    });
+    this.replaceDroppedLoads(droppedLoads);
 
     this.loadedGameId = gameId;
     this.isLoaded = true;
@@ -122,14 +116,19 @@ export class LoadService {
    * by the changes the server reports.
    */
   public applyServerUpdate(update: { droppedLoads: DroppedLoad[]; trayChanges: LoadTrayChange[] }): void {
+    this.replaceDroppedLoads(update.droppedLoads);
+    update.trayChanges.forEach(change => {
+      this.adjustTrayCount(change.loadType, change.delta);
+    });
+  }
+
+  /** Replace the dropped chips with the given list, grouped by city. */
+  private replaceDroppedLoads(drops: DroppedLoad[]): void {
     this.droppedLoads.clear();
-    update.droppedLoads.forEach(drop => {
+    drops.forEach(drop => {
       const cityLoads = this.droppedLoads.get(drop.city_name) || [];
       cityLoads.push(drop.type);
       this.droppedLoads.set(drop.city_name, cityLoads);
-    });
-    update.trayChanges.forEach(change => {
-      this.adjustTrayCount(change.loadType, change.delta);
     });
   }
 

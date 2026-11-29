@@ -21,7 +21,7 @@ describe('gameLoadErrorMessage', () => {
     expect(gameLoadErrorMessage(401)).toMatch(/sign in again/);
   });
 
-  it.each([500, new Error('Failed to fetch'), { error: 42 }, null, undefined])(
+  it.each([500, new Error('Failed to fetch'), { error: 42 }, 'constructor', { error: 'toString' }, null, undefined])(
     'falls back to a generic message without leaking details for %p',
     (failure) => {
       const message = gameLoadErrorMessage(failure);

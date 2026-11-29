@@ -16,17 +16,17 @@ const SIGNED_OUT =
 const GENERIC =
   'The game could not be loaded.\nReturn to the lobby and try again.';
 
-const MESSAGES_BY_CODE: Record<string, string> = {
-  '401': SIGNED_OUT,
-  HTTP_401: SIGNED_OUT,
-  UNAUTHORIZED: SIGNED_OUT,
-  '403': NOT_A_PLAYER,
-  HTTP_403: NOT_A_PLAYER,
-  FORBIDDEN: NOT_A_PLAYER,
-  '404': NOT_FOUND,
-  HTTP_404: NOT_FOUND,
-  GAME_NOT_FOUND: NOT_FOUND,
-};
+const MESSAGES_BY_CODE: ReadonlyMap<string, string> = new Map([
+  ['401', SIGNED_OUT],
+  ['HTTP_401', SIGNED_OUT],
+  ['UNAUTHORIZED', SIGNED_OUT],
+  ['403', NOT_A_PLAYER],
+  ['HTTP_403', NOT_A_PLAYER],
+  ['FORBIDDEN', NOT_A_PLAYER],
+  ['404', NOT_FOUND],
+  ['HTTP_404', NOT_FOUND],
+  ['GAME_NOT_FOUND', NOT_FOUND],
+]);
 
 /**
  * @param failure an HTTP status, or whatever a failed request threw. The lobby
@@ -35,12 +35,12 @@ const MESSAGES_BY_CODE: Record<string, string> = {
  */
 export function gameLoadErrorMessage(failure: unknown): string {
   if (typeof failure === 'number' || typeof failure === 'string') {
-    return MESSAGES_BY_CODE[String(failure)] ?? GENERIC;
+    return MESSAGES_BY_CODE.get(String(failure)) ?? GENERIC;
   }
   if (failure !== null && typeof failure === 'object' && 'error' in failure) {
     const code = (failure as { error: unknown }).error;
     if (typeof code === 'string') {
-      return MESSAGES_BY_CODE[code] ?? GENERIC;
+      return MESSAGES_BY_CODE.get(code) ?? GENERIC;
     }
   }
   return GENERIC;
