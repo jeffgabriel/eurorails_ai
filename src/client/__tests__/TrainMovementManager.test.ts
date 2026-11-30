@@ -1140,3 +1140,88 @@ describe('TrainMovementManager City Direction Reversal', () => {
     expect(result.canMove).toBe(true);
   });
 }); 
+describe('TrainMovementManager major city red area destinations', () => {
+  // Paris: center (29,32); outer mileposts include (30,32) and (28,33),
+  // which are on opposite sides of the center.
+  const parisCenter = { row: 29, col: 32 };
+  const parisNearEdge = { row: 30, col: 32 };
+  const parisFarEdge = { row: 28, col: 33 };
+  const outsideParis = { row: 31, col: 32 };
+
+  const asGridPoint = (p: { row: number; col: number }, terrain: TerrainType): GridPoint =>
+    ({ ...p, x: 0, y: 0, terrain }) as GridPoint;
+
+  let manager: TrainMovementManager;
+  let player: Player;
+
+  beforeEach(() => {
+    player = {
+      id: 'p1',
+      name: 'Player 1',
+      trainState: {
+        position: { ...parisNearEdge, x: 0, y: 0 },
+        remainingMovement: 1,
+        movementHistory: [],
+        loads: [],
+      },
+    } as unknown as Player;
+    const gameState = {
+      id: 'test-game',
+      players: [player],
+      currentPlayerIndex: 0,
+      status: 'active',
+      maxPlayers: 4,
+    } as FullGameState;
+    manager = new TrainMovementManager(gameState);
+
+    // The only track: one section from outside Paris to its near outer milepost.
+    const trackState: PlayerTrackState = {
+      playerId: 'p1',
+      gameId: 'test-game',
+      segments: [
+        {
+          from: { ...outsideParis, x: 0, y: 0, terrain: TerrainType.Clear },
+          to: { ...parisNearEdge, x: 0, y: 0, terrain: TerrainType.MajorCity },
+          cost: 5,
+        },
+      ],
+      totalCost: 5,
+      turnBuildCost: 0,
+      lastBuildTimestamp: new Date(),
+    };
+    manager.updateTrackData(new Map([['p1', trackState]]));
+  });
+
+  it('offers the center and every outer milepost of a major city that track reaches', () => {
+    const keys = manager.getSelectableMilepostKeys();
+
+    expect(keys.has('31,32')).toBe(true);
+    expect(keys.has('30,32')).toBe(true);
+    expect(keys.has('29,32')).toBe(true); // center: on no track segment
+    expect(keys.has('28,33')).toBe(true); // outer milepost nobody built to
+  });
+
+  it('does not offer the mileposts of a major city no track reaches', () => {
+    const keys = manager.getSelectableMilepostKeys();
+
+    // Paris's center and outer mileposts plus the one track milepost outside
+    // it; nothing from any other city.
+    const parisAndTrack = new Set(['31,32', '29,32', '30,32', '29,33', '28,33', '30,33', '28,32']);
+    expect([...keys].filter((key) => !parisAndTrack.has(key))).toEqual([]);
+  });
+
+  it('lets a train on an outer milepost spend its last milepost on the center', () => {
+    const result = manager.canMoveTo(asGridPoint(parisCenter, TerrainType.MajorCity));
+
+    expect(result.canMove).toBe(true);
+    expect(result.distance).toBe(1);
+    expect(player.trainState.remainingMovement).toBe(0);
+  });
+
+  it('still refuses the far outer milepost, which is 2 mileposts away through the center', () => {
+    const result = manager.canMoveTo(asGridPoint(parisFarEdge, TerrainType.MajorCity));
+
+    expect(result.canMove).toBe(false);
+    expect(result.distance).toBe(2);
+  });
+});

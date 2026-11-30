@@ -9,6 +9,7 @@ import {
 } from "../../shared/types/GameTypes";
 import { MovementCostCalculator, MovementSegment } from "./MovementCostCalculator";
 import { mapConfig } from "../config/mapConfig";
+import { getMajorCityGroups } from "../../shared/services/majorCityGroups";
 import { config } from "../config/apiConfig";
 import { authenticatedFetch } from "../services/authenticatedFetch";
 
@@ -83,6 +84,28 @@ export class TrainMovementManager {
       for (const seg of t.segments || []) {
         keys.add(`${seg.from.row},${seg.from.col}`);
         keys.add(`${seg.to.row},${seg.to.col}`);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * The mileposts a player may pick as a destination: every milepost on any
+   * player's track, plus every milepost (center and outer) of each major city
+   * that track reaches.
+   *
+   * No track is ever built inside a major city's red area, so its center, and
+   * any outer milepost nobody has built to, is not on any track segment. They
+   * are still mileposts a train rides over and may stop on: each one counts
+   * toward movement, so a train whose last milepost of the turn falls inside
+   * the red area has to be able to end the turn there.
+   */
+  public getSelectableMilepostKeys(): Set<string> {
+    const keys = this.getUnionTrackPointKeys();
+    for (const city of getMajorCityGroups()) {
+      const cityKeys = [city.center, ...city.outposts].map((p) => `${p.row},${p.col}`);
+      if (cityKeys.some((key) => keys.has(key))) {
+        cityKeys.forEach((key) => keys.add(key));
       }
     }
     return keys;

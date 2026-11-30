@@ -208,8 +208,9 @@ export class TrainInteractionManager {
       return null;
     }
 
-    // Union-of-tracks selection: allow selecting a destination on any player's track.
-    const trackPoints = this.trainMovementManager.getUnionTrackPointKeys();
+    // Union-of-tracks selection: allow selecting a destination on any player's
+    // track, or inside the red area of a major city that track reaches.
+    const trackPoints = this.trainMovementManager.getSelectableMilepostKeys();
     if (trackPoints.size === 0) {
       // Fallback to own track points if the movement manager has not loaded tracks yet.
       const playerTrackState = this.trackDrawingManager.getPlayerTrackState(playerId);
