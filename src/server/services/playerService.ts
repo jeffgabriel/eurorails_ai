@@ -2525,6 +2525,7 @@ export class PlayerService {
    *
    * Effects:
    * - money -> 50
+   * - debt_owed -> 0 (mercy-rule borrowing is wiped along with the money)
    * - train_type -> Freight
    * - loads -> []
    * - position_* -> NULL
@@ -2603,6 +2604,7 @@ export class PlayerService {
       await client.query(
         `UPDATE players
          SET money = 50,
+             debt_owed = 0,
              train_type = $1,
              loads = $2,
              position_x = NULL,
