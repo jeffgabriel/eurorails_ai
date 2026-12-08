@@ -452,6 +452,17 @@ describe('planTrackBuild', () => {
       });
     });
 
+    it('TurnBudgetExceeded against a lower turnBudget (crossgrade turn)', () => {
+      expectRejection(
+        () => plan({ edges: [edge([24, 51], [24, 50])], turnSpent: 15, turnBudget: 15 }),
+        TrackBuildErrorCode.TurnBudgetExceeded,
+        409,
+      );
+      expect(
+        plan({ edges: [edge([24, 51], [24, 50])], turnSpent: 14, turnBudget: 15 }).cost,
+      ).toBe(1);
+    });
+
     it('TurnBudgetExceeded when the turn total would pass 20M', () => {
       expectRejection(
         () => plan({ edges: [edge([24, 51], [24, 50])], turnSpent: 20 }),

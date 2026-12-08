@@ -343,7 +343,7 @@ describe('PlayerService Integration Tests', () => {
             ).rejects.toThrow('Cannot upgrade after building track this turn');
         });
 
-        it('should block crossgrade after any track was built this turn', async () => {
+        it('should allow crossgrade after building as long as turn_build_cost <= 15', async () => {
             const playerId = uuidv4();
             const userId = uuidv4();
             await createTestPlayer(gameId, {
@@ -355,11 +355,17 @@ describe('PlayerService Integration Tests', () => {
                 remainingMovement: 12,
             });
 
-            await seedPlayerTrack(gameId, playerId, { turnBuildCost: 12, lastBuildTimestamp: 'now' });
+            await seedPlayerTrack(gameId, playerId, { turnBuildCost: 15, lastBuildTimestamp: 'now' });
 
-            await expect(
-                PlayerService.purchaseTrainType(gameId, userId, 'crossgrade', TrainType.HeavyFreight)
-            ).rejects.toThrow('Cannot crossgrade after building track this turn');
+            const updated = await PlayerService.purchaseTrainType(
+                gameId,
+                userId,
+                'crossgrade',
+                TrainType.HeavyFreight
+            );
+
+            expect(updated.trainType).toBe(TrainType.HeavyFreight);
+            expect(updated.money).toBe(45);
         });
 
         it('should block crossgrade if turn_build_cost > 15', async () => {
@@ -377,7 +383,7 @@ describe('PlayerService Integration Tests', () => {
 
             await expect(
                 PlayerService.purchaseTrainType(gameId, userId, 'crossgrade', TrainType.FastFreight)
-            ).rejects.toThrow('Cannot crossgrade after building track this turn');
+            ).rejects.toThrow('Cannot crossgrade after spending more than 15M on track this turn');
         });
 
         it('should block crossgrade if current loads exceed target capacity', async () => {

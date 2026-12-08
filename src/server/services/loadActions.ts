@@ -70,8 +70,9 @@ export interface TurnActionDrop {
 }
 
 /**
- * `turn_actions` entry for a train upgrade or crossgrade. A purchase takes the
- * place of track building for the turn, and it is not undoable.
+ * `turn_actions` entry for a train upgrade or crossgrade. An upgrade takes the
+ * place of track building for the turn; a crossgrade leaves
+ * CROSSGRADE_BUILD_BUDGET of track. A purchase is not undoable.
  */
 export interface TurnActionTrainPurchase {
   kind: "purchase";
@@ -87,6 +88,17 @@ export function hasTrainPurchase(actions: unknown): boolean {
     Array.isArray(actions) &&
     actions.some((action: unknown): boolean => (action as { kind?: unknown } | null)?.kind === "purchase")
   );
+}
+
+/** The kind of train purchase in the turn's action log, or null when there is none. */
+export function trainPurchaseKindOf(actions: unknown): TurnActionTrainPurchase["purchase"] | null {
+  if (!Array.isArray(actions)) return null;
+  const purchase = actions.find(
+    (action: unknown): boolean => (action as { kind?: unknown } | null)?.kind === "purchase",
+  ) as TurnActionTrainPurchase | undefined;
+  if (!purchase) return null;
+  // An entry of unknown kind is treated as the stricter one.
+  return purchase.purchase === "crossgrade" ? "crossgrade" : "upgrade";
 }
 
 export interface TrainGridPosition {

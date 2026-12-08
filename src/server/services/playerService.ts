@@ -10,6 +10,7 @@ import { LoadActionResult, LoadType } from "../../shared/types/LoadTypes";
 import { computeTrackUsageForMove } from "../../shared/services/trackUsageFees";
 import { loadGridPoints } from "./MapTopology";
 import { TrackSegment } from "../../shared/types/TrackTypes";
+import { CROSSGRADE_BUILD_BUDGET } from "../../shared/constants/gameRules";
 import { EventCardService } from "./EventCardService";
 import { activeEffectManager } from "./ActiveEffectManager";
 import { EventCardType, EventCardResult, EventCard } from "../../shared/types/EventCard";
@@ -64,6 +65,7 @@ import {
   dropLoadInTransaction,
   getDroppedLoadsInTransaction,
   hasTrainPurchase,
+  trainPurchaseKindOf,
   pickupLoadInTransaction,
   trayChangesForDrop,
   trayChangesForPickup,
@@ -2654,12 +2656,16 @@ export class PlayerService {
    * - crossgrade (5M):
    *   - FastFreight <-> HeavyFreight
    *
-   * - any purchase: at most one per turn; not after building track this turn
-   *   (a purchase replaces building). It comes after the train's movement:
-   *   `moveTrainForUser` refuses any move once a purchase is recorded this turn.
+   *   - may share a turn with up to CROSSGRADE_BUILD_BUDGET (15M) of track,
+   *     built before or after it
+   *
+   * - any purchase: at most one per turn. An upgrade replaces building, so it
+   *   is refused after any track this turn. A purchase comes after the train's
+   *   movement: `moveTrainForUser` refuses any move once one is recorded.
    *
    * Server-authoritative on money + train_type. The purchase is recorded in
-   * the turn's action log, so the validated build path refuses track after it.
+   * the turn's action log, so the validated build path (applyTrackBuild)
+   * refuses track after an upgrade and caps it after a crossgrade.
    */
   static async purchaseTrainType(
     gameId: string,
@@ -2681,8 +2687,9 @@ export class PlayerService {
       const currentLoads: unknown = playerRow.loads;
       const currentLoadCount = Array.isArray(currentLoads) ? currentLoads.length : 0;
 
-      // A train purchase takes the place of track building. It follows the
-      // train's movement, and ends it for the turn (moveTrainForUser).
+      // An upgrade takes the place of track building; a crossgrade leaves
+      // 15M of it. A purchase follows the train's movement, and ends it for
+      // the turn (moveTrainForUser).
       const turnNumber: number = Number(playerRow.turnNumber ?? 1);
       const trackState = await TrackService.getTrackState(gameId, playerId, client);
       const turnBuildCost = trackState?.turnBuildCost ?? 0;
@@ -2696,8 +2703,23 @@ export class PlayerService {
       if (hasTrainPurchase(turnActions)) {
         throw new Error("Cannot buy a train twice in one turn");
       }
-      if (turnBuildCost !== 0 || buildActionsOf(turnActions).length > 0) {
-        throw new Error(`Cannot ${kind} after building track this turn`);
+      const buildsThisTurn = buildActionsOf(turnActions);
+      if (kind === "upgrade") {
+        if (turnBuildCost !== 0 || buildsThisTurn.length > 0) {
+          throw new Error("Cannot upgrade after building track this turn");
+        }
+      } else {
+        // The action log survives a mid-turn settlement (which zeroes
+        // turn_build_cost), so the larger of the two is the turn's spend.
+        const loggedSpend = buildsThisTurn.reduce(
+          (sum: number, action: TurnActionBuild): number => sum + action.segment.cost,
+          0,
+        );
+        if (Math.max(turnBuildCost, loggedSpend) > CROSSGRADE_BUILD_BUDGET) {
+          throw new Error(
+            `Cannot crossgrade after spending more than ${CROSSGRADE_BUILD_BUDGET}M on track this turn`,
+          );
+        }
       }
       // Validate target train type
       const isValidTrainType = Object.values(TrainType).includes(targetTrainType);
@@ -2744,8 +2766,9 @@ export class PlayerService {
         throw new Error("Train is already that type");
       }
 
-      // Validate funds
-      if (currentMoney < cost) {
+      // Validate funds. Track built this turn and not yet settled
+      // (turn_build_cost) is still owed out of the same cash.
+      if (currentMoney - turnBuildCost < cost) {
         throw new Error("Insufficient funds");
       }
 
@@ -2757,7 +2780,7 @@ export class PlayerService {
         [targetTrainType, cost, gameId, playerId]
       );
 
-      // Recorded so a build later this turn is refused (applyTrackBuild).
+      // Recorded so a build later this turn is refused or capped (applyTrackBuild).
       await appendTurnAction(client, gameId, playerId, turnNumber, {
         kind: "purchase",
         purchase: kind,
@@ -3115,10 +3138,11 @@ export class PlayerService {
        FOR UPDATE`,
       [playerId, gameId, turnNumber],
     );
-    if (hasTrainPurchase(actionsRow.rows[0]?.actions)) {
+    const purchaseKind = trainPurchaseKindOf(actionsRow.rows[0]?.actions);
+    if (purchaseKind === "upgrade") {
       throw new TrackBuildError(
         TrackBuildErrorCode.TrainPurchasedThisTurn,
-        "No track may be built in a turn in which a train was bought",
+        "No track may be built in a turn in which the train was upgraded",
       );
     }
     const buildsThisTurn = buildActionsOf(actionsRow.rows[0]?.actions);
@@ -3136,6 +3160,8 @@ export class PlayerService {
       // turn_build_cost), so it is the turn's spend. turn_build_cost is kept
       // as a floor for rows written before every build was logged.
       turnSpent: Math.max(unsettledCost, loggedSpend),
+      // A crossgrade this turn leaves 15M of track, not 20M.
+      ...(purchaseKind === "crossgrade" ? { turnBudget: CROSSGRADE_BUILD_BUDGET } : {}),
       unsettledCost,
       majorCityStartsThisTurn: buildsThisTurn.flatMap(
         (action: TurnActionBuild): string[] => (action.majorCityStart ? [action.majorCityStart] : []),

@@ -54,7 +54,7 @@ export enum TrackBuildErrorCode {
   InsufficientFunds = 9,
   /** The player's last action this turn is not a track build. */
   NoSegmentToUndo = 10,
-  /** A train was upgraded or crossgraded this turn; a purchase replaces building. */
+  /** The train was upgraded this turn; an upgrade replaces building. */
   TrainPurchasedThisTurn = 11,
   /** The player would have more than three sections at a small or medium city. */
   CitySectionLimit = 12,
@@ -145,6 +145,8 @@ export interface TrackBuildPlanInput {
   otherPlayersSegments: readonly TrackCostSegment[];
   /** What the player has already spent on track this turn. */
   turnSpent: number;
+  /** The turn's build budget; defaults to TURN_BUILD_BUDGET (lower after a crossgrade). */
+  turnBudget?: number;
   /** Track spend not yet deducted from `money` (`player_tracks.turn_build_cost`). */
   unsettledCost: number;
   /** The player's cash. */
@@ -454,10 +456,11 @@ export function planTrackBuild(input: TrackBuildPlanInput): TrackBuildPlan {
     countSectionAt(toKey);
   }
 
-  if (input.turnSpent + cost > TURN_BUILD_BUDGET) {
+  const turnBudget = input.turnBudget ?? TURN_BUILD_BUDGET;
+  if (input.turnSpent + cost > turnBudget) {
     throw new TrackBuildError(
       TrackBuildErrorCode.TurnBudgetExceeded,
-      `Build costs ${cost}M; ${input.turnSpent}M of this turn's ${TURN_BUILD_BUDGET}M is already spent`,
+      `Build costs ${cost}M; ${input.turnSpent}M of this turn's ${turnBudget}M is already spent`,
     );
   }
   if (input.unsettledCost + cost > input.money) {

@@ -669,36 +669,69 @@ describe('Movement modifiers (#313)', () => {
       }
     });
 
-    it('refuses any purchase after track was built this turn', async () => {
-      for (const [kind, from, to] of [
-        ['upgrade', TrainType.Freight, TrainType.FastFreight],
-        ['crossgrade', TrainType.FastFreight, TrainType.HeavyFreight],
-      ] as Array<['upgrade' | 'crossgrade', TrainType, TrainType]>) {
-        await createGame({ trainType: from });
-        await db.query(
-          'UPDATE player_tracks SET turn_build_cost = 1 WHERE game_id = $1 AND player_id = $2',
-          [gameId, moverPlayerId]
-        );
-        await expectRefusedUnchanged(await purchase(kind, to), from);
-      }
+    const setTurnBuildCost = async (cost: number): Promise<void> => {
+      await db.query(
+        'UPDATE player_tracks SET turn_build_cost = $3 WHERE game_id = $1 AND player_id = $2',
+        [gameId, moverPlayerId, cost]
+      );
+    };
+
+    const build = (path: Array<{ row: number; col: number }>) =>
+      request(app)
+        .post('/api/tracks/build')
+        .set('Authorization', `Bearer ${moverToken}`)
+        .send({ gameId, path });
+
+    it('refuses an upgrade after any track was built this turn', async () => {
+      await createGame();
+      await setTurnBuildCost(1);
+      await expectRefusedUnchanged(await purchase('upgrade', TrainType.FastFreight), TrainType.Freight);
     });
 
-    it('refuses a second purchase, and track building, after a purchase this turn', async () => {
+    it('allows a crossgrade after up to 15M of track this turn, and refuses it past 15M', async () => {
+      await createGame({ trainType: TrainType.FastFreight });
+      await setTurnBuildCost(16);
+      await expectRefusedUnchanged(
+        await purchase('crossgrade', TrainType.HeavyFreight),
+        TrainType.FastFreight,
+      );
+
+      await setTurnBuildCost(15);
+      expect((await purchase('crossgrade', TrainType.HeavyFreight)).status).toBe(200);
+      expect((await moverRow()).train_type).toBe(TrainType.HeavyFreight);
+    });
+
+    it('refuses a second purchase, and track building, after an upgrade this turn', async () => {
+      await createGame();
+      expect((await purchase('upgrade', TrainType.FastFreight)).status).toBe(200);
+
+      const again = await purchase('crossgrade', TrainType.HeavyFreight);
+      expect(again.status).toBeGreaterThanOrEqual(400);
+      expect(again.status).toBeLessThan(500);
+      expect((await moverRow()).train_type).toBe(TrainType.FastFreight);
+
+      // Berlin milepost (24,51) -> clear (24,50) is a legal first build otherwise.
+      const res = await build([{ row: 24, col: 51 }, { row: 24, col: 50 }]);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('TrainPurchasedThisTurn');
+    });
+
+    it('caps track at 15M for the turn after a crossgrade', async () => {
       await createGame({ trainType: TrainType.FastFreight });
       expect((await purchase('crossgrade', TrainType.HeavyFreight)).status).toBe(200);
 
       const again = await purchase('crossgrade', TrainType.FastFreight);
       expect(again.status).toBeGreaterThanOrEqual(400);
       expect(again.status).toBeLessThan(500);
-      expect((await moverRow()).train_type).toBe(TrainType.HeavyFreight);
 
-      // Berlin milepost (24,51) -> clear (24,50) is a legal first build otherwise.
-      const build = await request(app)
-        .post('/api/tracks/build')
-        .set('Authorization', `Bearer ${moverToken}`)
-        .send({ gameId, path: [{ row: 24, col: 51 }, { row: 24, col: 50 }] });
-      expect(build.status).toBe(409);
-      expect(build.body.code).toBe('TrainPurchasedThisTurn');
+      // Berlin milepost (24,51) -> clear (24,50): 1M, inside the 15M left.
+      expect((await build([{ row: 24, col: 51 }, { row: 24, col: 50 }])).status).toBe(200);
+
+      // 15M spent: one more 1M section would be allowed without the crossgrade.
+      await setTurnBuildCost(15);
+      const over = await build([{ row: 24, col: 51 }, { row: 23, col: 50 }]);
+      expect(over.status).toBe(409);
+      expect(over.body.code).toBe('TurnBudgetExceeded');
     });
   });
 
