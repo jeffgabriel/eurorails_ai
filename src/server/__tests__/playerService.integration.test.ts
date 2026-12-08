@@ -868,6 +868,7 @@ describe('PlayerService Integration Tests', () => {
             await db.query(
                 `UPDATE players
                  SET money = 123,
+                     debt_owed = 40,
                      train_type = $1,
                      loads = $2,
                      position_x = 999,
@@ -894,16 +895,18 @@ describe('PlayerService Integration Tests', () => {
 
             const restarted = await PlayerService.restartForUser(gameId, userId1);
             expect(restarted.money).toBe(50);
+            expect(restarted.debtOwed).toBe(0);
             expect(restarted.trainType).toBe(TrainType.Freight);
             expect(Array.isArray(restarted.trainState?.loads) ? restarted.trainState.loads : []).toEqual([]);
             expect(restarted.trainState?.position).toBeUndefined();
             expect(restarted.hand).toHaveLength(3);
 
             const after = await db.query(
-                'SELECT money, train_type, loads, position_x, position_y, position_row, position_col, hand, current_turn_number FROM players WHERE id = $1',
+                'SELECT money, debt_owed, train_type, loads, position_x, position_y, position_row, position_col, hand, current_turn_number FROM players WHERE id = $1',
                 [playerId1]
             );
             expect(after.rows[0].money).toBe(50);
+            expect(after.rows[0].debt_owed).toBe(0);
             expect(after.rows[0].train_type).toBe(TrainType.Freight);
             expect(after.rows[0].loads).toEqual([]);
             expect(after.rows[0].position_x).toBeNull();
