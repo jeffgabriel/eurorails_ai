@@ -1,5 +1,6 @@
 import { TrainMovementManager } from '../components/TrainMovementManager';
 import { TerrainType, TrackSegment, GridPoint, FullGameState, Player, FerryConnection, FerryPoint, Point, PlayerTrackState, TrainType } from '../../shared/types/GameTypes';
+import { mapConfig } from '../config/mapConfig';
 
 describe('TrainMovementManager calculateDistance', () => {
   let manager: TrainMovementManager;
@@ -1223,5 +1224,87 @@ describe('TrainMovementManager major city red area destinations', () => {
 
     expect(result.canMove).toBe(false);
     expect(result.distance).toBe(2);
+  });
+});
+
+describe('TrainMovementManager ferry ports nobody has built onward from', () => {
+  // The Belfast-Stranraer ferry line. Belfast is a ferry port and a city.
+  const stranraer = { row: 7, col: 28 };
+  const belfast = { row: 7, col: 26 };
+  const inland = { row: 7, col: 29 };
+
+  let manager: TrainMovementManager;
+  let player: Player;
+
+  beforeEach(() => {
+    player = {
+      id: 'p1',
+      name: 'Player 1',
+      trainState: {
+        position: { ...stranraer, x: 0, y: 0 },
+        remainingMovement: 9,
+        movementHistory: [],
+        loads: [],
+      },
+    } as unknown as Player;
+    const gameState = {
+      id: 'test-game',
+      players: [player],
+      currentPlayerIndex: 0,
+      status: 'active',
+      maxPlayers: 4,
+    } as FullGameState;
+    manager = new TrainMovementManager(gameState);
+
+    // The only track: one section to the Stranraer port. Nothing touches Belfast.
+    const trackState: PlayerTrackState = {
+      playerId: 'p1',
+      gameId: 'test-game',
+      segments: [
+        {
+          from: { ...inland, x: 0, y: 0, terrain: TerrainType.Clear },
+          to: { ...stranraer, x: 0, y: 0, terrain: TerrainType.FerryPort },
+          cost: 4,
+        },
+      ],
+      totalCost: 4,
+      turnBuildCost: 0,
+      lastBuildTimestamp: new Date(),
+    };
+    manager.updateTrackData(new Map([['p1', trackState]]));
+  });
+
+  it('offers the far port of a ferry line that track reaches', () => {
+    const keys = manager.getSelectableMilepostKeys();
+
+    expect(keys.has('7,28')).toBe(true);
+    expect(keys.has('7,26')).toBe(true); // Belfast: on no track segment
+  });
+
+  it('does not offer the ports of ferry lines no track reaches', () => {
+    const keys = manager.getSelectableMilepostKeys();
+
+    expect([...keys].sort()).toEqual(['7,26', '7,28', '7,29']);
+  });
+
+  it('lets a train on the near port cross by a direct move, with no pending crossing held', () => {
+    const point = mapConfig.points.find((p) => p.row === belfast.row && p.col === belfast.col);
+    expect(point).toBeDefined();
+
+    const result = manager.canMoveTo(point as GridPoint);
+
+    expect(result.canMove).toBe(true);
+    expect(result.endMovement).toBe(false);
+    expect(player.trainState.ferryState).toBeUndefined();
+  });
+
+  it('refuses a move to the port the train already stands on', () => {
+    const point = mapConfig.points.find((p) => p.row === stranraer.row && p.col === stranraer.col);
+
+    const result = manager.canMoveTo(point as GridPoint);
+
+    expect(result.canMove).toBe(false);
+    expect(player.trainState.remainingMovement).toBe(9);
+    expect(player.trainState.ferryState).toBeUndefined();
   });
 });

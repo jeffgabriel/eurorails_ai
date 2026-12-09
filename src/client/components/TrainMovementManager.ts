@@ -9,7 +9,7 @@ import {
 } from "../../shared/types/GameTypes";
 import { MovementCostCalculator, MovementSegment } from "./MovementCostCalculator";
 import { mapConfig } from "../config/mapConfig";
-import { getMajorCityGroups } from "../../shared/services/majorCityGroups";
+import { getFerryEdges, getMajorCityGroups } from "../../shared/services/majorCityGroups";
 import { config } from "../config/apiConfig";
 import { authenticatedFetch } from "../services/authenticatedFetch";
 
@@ -99,6 +99,12 @@ export class TrainMovementManager {
    * are still mileposts a train rides over and may stop on: each one counts
    * toward movement, so a train whose last milepost of the turn falls inside
    * the red area has to be able to end the turn there.
+   *
+   * Likewise the far port of every ferry line that track reaches: a ferry line
+   * is not a track segment, so a port nobody has built onward from (Belfast or
+   * Dublin reached only to deliver there) is on no track. A train standing on
+   * the near port crosses by a direct move to the far one, so it has to be
+   * pickable; the server decides whether the crossing is allowed now.
    */
   public getSelectableMilepostKeys(): Set<string> {
     const keys = this.getUnionTrackPointKeys();
@@ -106,6 +112,12 @@ export class TrainMovementManager {
       const cityKeys = [city.center, ...city.outposts].map((p) => `${p.row},${p.col}`);
       if (cityKeys.some((key) => keys.has(key))) {
         cityKeys.forEach((key) => keys.add(key));
+      }
+    }
+    for (const ferry of getFerryEdges()) {
+      const portKeys = [ferry.pointA, ferry.pointB].map((p) => `${p.row},${p.col}`);
+      if (portKeys.some((key) => keys.has(key))) {
+        portKeys.forEach((key) => keys.add(key));
       }
     }
     return keys;
@@ -294,6 +306,13 @@ export class TrainMovementManager {
 
     // Convert current position to GridPoint
     const priorPosition = currentPlayer.trainState.position;
+
+    // A move to the milepost the train stands on is not a move. Without this, a
+    // click that resolves to the train's own ferry port would be taken as a new
+    // arrival there: movement zeroed and the crossing put off another turn.
+    if (this.sameGridPosition(priorPosition, point)) {
+      return { canMove: false, endMovement: false, message: "The train is already here", distance: 0 };
+    }
 
     // Check for ferry return trip FIRST - ferry crossings have special movement rules
     // When moving back across a ferry, the move costs 0 (you're just initiating the crossing)
