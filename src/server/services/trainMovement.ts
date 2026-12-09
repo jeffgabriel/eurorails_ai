@@ -470,9 +470,20 @@ function asMilepost(value: unknown): Milepost | null {
   return { row: candidate.row as number, col: candidate.col as number };
 }
 
-/** True when the turn's `movement_history.movement_path` holds at least one move. */
+/**
+ * True when the turn's `movement_history.movement_path` holds at least one
+ * move. A segment that ends on the milepost it started from (a move request for
+ * the train's own position) is not a move: it must not use up the train's one
+ * chance to cross a ferry as the first move of the turn.
+ */
 export function hasMovedThisTurn(movementPath: unknown): boolean {
-  return Array.isArray(movementPath) && movementPath.length > 0;
+  if (!Array.isArray(movementPath)) return false;
+  return movementPath.some((segment: unknown) => {
+    const candidate = segment as { from?: unknown; to?: unknown } | null | undefined;
+    const from = asMilepost(candidate?.from);
+    const to = asMilepost(candidate?.to);
+    return !from || !to || from.row !== to.row || from.col !== to.col;
+  });
 }
 
 /**

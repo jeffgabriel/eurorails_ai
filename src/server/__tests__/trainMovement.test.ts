@@ -529,6 +529,15 @@ describe('reversalBlockedAfterPath / hasMovedThisTurn', () => {
     expect(hasMovedThisTurn([])).toBe(false);
     expect(hasMovedThisTurn(null)).toBe(false);
   });
+
+  it('does not count a segment that ends on the milepost it started from', () => {
+    const port = { row: 7, col: 28 };
+    const standingStill = { from: port, to: port, cost: 0 };
+    expect(hasMovedThisTurn([standingStill])).toBe(false);
+    expect(hasMovedThisTurn([standingStill, { from: port, to: { row: 7, col: 26 }, cost: 0 }])).toBe(true);
+    // A first placement (no `from`) is a move.
+    expect(hasMovedThisTurn([{ from: null, to: port, cost: 0 }])).toBe(true);
+  });
 });
 
 // ── #313: event modifiers ────────────────────────────────────────────────────
