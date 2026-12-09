@@ -109,18 +109,23 @@ export class TrainMovementManager {
   public getSelectableMilepostKeys(): Set<string> {
     const keys = this.getUnionTrackPointKeys();
     for (const city of getMajorCityGroups()) {
-      const cityKeys = [city.center, ...city.outposts].map((p) => `${p.row},${p.col}`);
-      if (cityKeys.some((key) => keys.has(key))) {
-        cityKeys.forEach((key) => keys.add(key));
-      }
+      this.addAllIfAnyOnTrack(keys, [city.center, ...city.outposts]);
     }
     for (const ferry of getFerryEdges()) {
-      const portKeys = [ferry.pointA, ferry.pointB].map((p) => `${p.row},${p.col}`);
-      if (portKeys.some((key) => keys.has(key))) {
-        portKeys.forEach((key) => keys.add(key));
-      }
+      this.addAllIfAnyOnTrack(keys, [ferry.pointA, ferry.pointB]);
     }
     return keys;
+  }
+
+  /** Add every milepost of the group to `keys` when at least one is already in it. */
+  private addAllIfAnyOnTrack(
+    keys: Set<string>,
+    group: ReadonlyArray<{ row: number; col: number }>
+  ): void {
+    const groupKeys = group.map((p) => `${p.row},${p.col}`);
+    if (groupKeys.some((key) => keys.has(key))) {
+      groupKeys.forEach((key) => keys.add(key));
+    }
   }
 
   private getUnionTrackState(): PlayerTrackState | null {
