@@ -10,6 +10,7 @@ import {
 import { emitToGame, emitStatePatch } from '../services/socketService';
 import { db } from '../db/index';
 import { PlayerService } from '../services/playerService';
+import { getMajorCityLookup } from '../../shared/services/majorCityGroups';
 
 // Mock dependencies
 jest.mock('../services/socketService', () => ({
@@ -120,6 +121,22 @@ describe('TurnExecutor', () => {
         'game-1',
         'bot-1',
         [seg],
+      );
+    });
+
+    it('draws a section into a major city out of the city instead (issue #223)', async () => {
+      // This file mocks the city lookup empty; name the one outpost the build enters.
+      (getMajorCityLookup as jest.Mock).mockReturnValueOnce(new Map([['30,32', 'Paris']]));
+      const clear = { x: 0, y: 0, row: 29, col: 31, terrain: TerrainType.Clear };
+      const paris = { x: 0, y: 0, row: 30, col: 32, terrain: TerrainType.MajorCity };
+      const plan = makeBuildOption([{ from: clear, to: paris, cost: 5 }]);
+
+      await TurnExecutor.execute(plan, makeSnapshot());
+
+      expect(mockBuildTrackForPlayer).toHaveBeenCalledWith(
+        'game-1',
+        'bot-1',
+        [{ from: paris, to: clear, cost: 1 }],
       );
     });
 

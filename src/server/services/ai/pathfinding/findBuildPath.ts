@@ -23,8 +23,8 @@ import {
   isNewSectionBlockedByCityLimit,
   isSectionLimitedCityType,
 } from '../../../../shared/services/cityEntryLimits';
+import { computeBotSegmentBuildCost } from '../majorCityBuildDirection';
 import {
-  computeSegmentBuildCost,
   FerryChargeMode,
   SegmentCostContext,
   SegmentCostFerry,
@@ -210,7 +210,7 @@ function pathToSegments(
         col: toCoord.col,
         terrain: toData.terrain,
       },
-      cost: computeSegmentBuildCost(fromData, toData, costContext),
+      cost: computeBotSegmentBuildCost(fromData, toData, costContext),
     });
     builderNodes.add(fromKey);
     builderNodes.add(toKey);
@@ -373,12 +373,19 @@ export function findBuildPath(
       }
 
       // Fresh terrain: terrain cost + water surcharge
-      const terrainCost = ferryPortCosts.get(nbKey) ?? getTerrainCost(nbData.terrain);
+      let terrainCost = ferryPortCosts.get(nbKey) ?? getTerrainCost(nbData.terrain);
       if (terrainCost === Infinity) continue; // water — impassable
+
+      const currentData = grid.get(currentKey);
+
+      // A section into a major city is drawn out of the city when that is
+      // cheaper, so it costs the milepost it comes from (issue #223).
+      if (currentData && majorCityLookup.has(nbKey) && !majorCityLookup.has(currentKey)) {
+        terrainCost = Math.min(terrainCost, ferryPortCosts.get(currentKey) ?? getTerrainCost(currentData.terrain));
+      }
 
       // A new section may not be the fourth at a small or medium city. At the
       // city being left, the section this path arrived on counts when it is new.
-      const currentData = grid.get(currentKey);
       const fromIsLimitedCity = !!currentData && isSectionLimitedCityType(currentData.terrain);
       const toIsLimitedCity = isSectionLimitedCityType(nbData.terrain);
       if (fromIsLimitedCity || toIsLimitedCity) {
