@@ -15,7 +15,7 @@ import { activeEffectManager } from "./ActiveEffectManager";
 import { EventCardType, EventCardResult, EventCard } from "../../shared/types/EventCard";
 import {
   getCityMilepointKey,
-  isBuildBlockedAtMilepost,
+  isBuildBlockedForSection,
   isFloodRebuildBlocked,
   isMovementBlockedAtDest,
   isPickupDeliveryBlocked,
@@ -3147,17 +3147,19 @@ export class PlayerService {
     // Build restrictions from active event effects (Snow blocked_terrain, Rail Strike)
     const buildRestrictions = await activeEffectManager.getBuildRestrictions(gameId, client);
     for (const seg of newSegments) {
-      const segDestKey = `${seg.to.row},${seg.to.col}`;
-      const buildBlockResult = isBuildBlockedAtMilepost(buildRestrictions, segDestKey, playerId);
+      // Either end: Snow forbids railbuilding in a blocked milepost, so a
+      // section may not be built out of one either (issue #374).
+      const buildBlockResult = isBuildBlockedForSection(buildRestrictions, seg, playerId);
       if (buildBlockResult.blocked) {
+        const blockedKey = buildBlockResult.milepostKey;
         console.warn(
-          `[PlayerService] Build rejected by event restriction: reason=${buildBlockResult.reason} gameId=${gameId} playerId=${playerId} destKey=${segDestKey}`,
+          `[PlayerService] Build rejected by event restriction: reason=${buildBlockResult.reason} gameId=${gameId} playerId=${playerId} milepostKey=${blockedKey}`,
         );
         const errorCode: ActionRestrictionErrorCode =
           buildBlockResult.reason === 'blocked_terrain' ? 'SNOW_BLOCKED_TERRAIN' : 'BUILD_BLOCKED';
         const message =
           buildBlockResult.reason === 'blocked_terrain'
-            ? `Build blocked by active event (Snow): destination milepost ${segDestKey} is in the blocked terrain zone`
+            ? `Build blocked by active event (Snow): milepost ${blockedKey} is in the blocked terrain zone`
             : `Build blocked by active event (Rail Strike): player ${playerId} cannot build track this turn`;
         throw new ActionRestrictionError(errorCode, message);
       }

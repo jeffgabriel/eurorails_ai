@@ -31,7 +31,7 @@ import {
 import {
   getCityMilepointKey,
   isBotInPendingLostTurns,
-  isBuildBlockedAtMilepost,
+  isBuildBlockedForSection,
   isMovementBlockedAtDest,
   isPickupDeliveryBlocked,
 } from '../restrictionPredicates';
@@ -287,7 +287,7 @@ export class GuardrailEnforcer {
       }
     }
 
-    // Gate: Build Restriction — reject BuildTrack to a blocked milepost
+    // Gate: Build Restriction — reject BuildTrack to or from a blocked milepost
     const buildRestrictions = activeEffects.flatMap(e => e.restrictions.build);
     if (buildRestrictions.length > 0) {
       const stepsToCheck = plan.type === 'MultiAction' ? plan.steps : [plan];
@@ -295,14 +295,14 @@ export class GuardrailEnforcer {
         if (step.type === AIActionType.BuildTrack) {
           const buildPlan = step as TurnPlanBuildTrack;
           for (const seg of (buildPlan.segments ?? [])) {
-            const destKey = `${seg.to.row},${seg.to.col}`;
-            const blocked = isBuildBlockedAtMilepost(buildRestrictions, destKey, snapshot.bot.playerId);
+            // Either end of the section, as the server checks it (issue #374).
+            const blocked = isBuildBlockedForSection(buildRestrictions, seg, snapshot.bot.playerId);
             if (blocked.blocked) {
-              console.warn(`[Guardrail BUILD_RESTRICTION] Build to ${destKey} is blocked by active event (${blocked.reason})`);
+              console.warn(`[Guardrail BUILD_RESTRICTION] Build at ${blocked.milepostKey} is blocked by active event (${blocked.reason})`);
               return {
                 plan: { type: AIActionType.PassTurn },
                 overridden: true,
-                reason: `Event card restriction: build to ${destKey} is blocked (${blocked.reason})`,
+                reason: `Event card restriction: build at ${blocked.milepostKey} is blocked (${blocked.reason})`,
                 violationCode: 'BUILD_RESTRICTION_VIOLATION' as GateViolationCode,
               };
             }

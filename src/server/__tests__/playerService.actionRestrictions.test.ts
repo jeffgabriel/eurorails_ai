@@ -256,6 +256,21 @@ describe('PlayerService.buildTrackForPlayer — build restrictions', () => {
     ).rejects.toThrow();
   });
 
+  it('rejects build out of a milepost in Snow blocked_terrain zone (#374)', async () => {
+    const restrictions: BuildRestriction[] = [
+      {
+        type: 'blocked_terrain',
+        zone: [mpKey(41, 42)], // origin of mountainSegments; its destination is open
+      },
+    ];
+    mockActiveEffectManager.getBuildRestrictions.mockResolvedValue(restrictions);
+    setupBuildMocks();
+
+    await expect(
+      PlayerService.buildTrackForPlayer(GAME_ID, PLAYER_ID, mountainSegments),
+    ).rejects.toMatchObject({ code: 'SNOW_BLOCKED_TERRAIN' });
+  });
+
   it('allows build to Mountain milepost outside Snow zone', async () => {
     const restrictions: BuildRestriction[] = [
       {

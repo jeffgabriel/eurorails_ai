@@ -410,6 +410,24 @@ describe('GuardrailEnforcer.checkPlan — broke-and-stuck guardrail (JIRA-177, J
       expect(result.violationCode).toBe('BUILD_RESTRICTION_VIOLATION');
     });
 
+    it('forces PassTurn when a BuildTrack section starts in the blocked_terrain zone (#374)', async () => {
+      const snapshot = makeSnapshot();
+      snapshot.activeEffects = [
+        makeActiveEffect({
+          // makeBuildTrackPlan builds from (10,10)
+          build: [{ type: 'blocked_terrain', zone: ['10,10'] }],
+        }),
+      ];
+      const context = makeContextWithRoute();
+      const plan = makeBuildTrackPlan(10, 11);
+
+      const result = await GuardrailEnforcer.checkPlan(plan, context, snapshot);
+
+      expect(result.plan.type).toBe(AIActionType.PassTurn);
+      expect(result.overridden).toBe(true);
+      expect(result.violationCode).toBe('BUILD_RESTRICTION_VIOLATION');
+    });
+
     it('forces PassTurn when BuildTrack is blocked for the drawing player (Rail Strike)', async () => {
       const snapshot = makeSnapshot();
       snapshot.activeEffects = [
