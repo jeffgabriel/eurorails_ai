@@ -25,8 +25,8 @@ import {
   isNewSectionBlockedByCityLimit,
   isSectionLimitedCityType,
 } from '../../../shared/services/cityEntryLimits';
+import { computeBotSegmentBuildCost } from './majorCityBuildDirection';
 import {
-  computeSegmentBuildCost,
   createBuilderTrackIndex,
   FerryChargeMode,
   SegmentCostContext,
@@ -172,7 +172,7 @@ function buildSegment(
       col: toCoord.col,
       terrain: toData.terrain,
     },
-    cost: computeSegmentBuildCost(fromData, toData, costContext),
+    cost: computeBotSegmentBuildCost(fromData, toData, costContext),
   };
 }
 
@@ -517,8 +517,17 @@ export function computeBuildSegments(
         }
 
         // Ferry ports use their connection cost (4–16M) instead of terrain cost
-        const terrainCost = ferryPortCosts.get(nbKey) ?? getTerrainCost(nbData.terrain);
+        let terrainCost = ferryPortCosts.get(nbKey) ?? getTerrainCost(nbData.terrain);
         if (terrainCost === Infinity) continue; // water
+
+        // A section into a major city is drawn out of the city when that is
+        // cheaper, so it costs the milepost it comes from (issue #223).
+        if (majorCityLookup.has(nbKey) && !majorCityLookup.has(currentKey)) {
+          const leftData = grid.get(currentKey);
+          if (leftData) {
+            terrainCost = Math.min(terrainCost, ferryPortCosts.get(currentKey) ?? getTerrainCost(leftData.terrain));
+          }
+        }
 
         // Don't traverse edges owned by other players (Right of Way rule)
         const edgeKey = `${currentKey}-${nbKey}`;

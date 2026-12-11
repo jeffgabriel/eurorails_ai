@@ -1,5 +1,6 @@
 import { computeBuildSegments } from '../services/ai/computeBuildSegments';
 import { findBuildPath } from '../services/ai/pathfinding/findBuildPath';
+import { drawOutOfMajorCities } from '../services/ai/majorCityBuildDirection';
 import { _resetCache, getHexNeighbors, loadGridPoints } from '../services/MapTopology';
 import { planTrackBuild, TrackBuildEdge, TrackBuildPlan } from '../services/trackBuild';
 import { getFerryEdges, getMajorCityGroups } from '../../shared/services/majorCityGroups';
@@ -29,7 +30,8 @@ describe('bot-built segments pass the server build rules', () => {
   /** Validate a bot build against the server rules, as the bot's only build this turn. */
   function serverPlan(segments: TrackSegment[], existing: TrackSegment[]): TrackBuildPlan {
     return planTrackBuild({
-      edges: toEdges(segments),
+      // As the executor submits them: sections into a major city drawn out of it (#223).
+      edges: toEdges(drawOutOfMajorCities(segments, existing)),
       ownSegments: existing,
       otherPlayersSegments: [],
       turnSpent: 0,

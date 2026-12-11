@@ -22,6 +22,7 @@ import { gridToPixel, loadGridPoints } from '../MapTopology';
 import { getTrainCapacity, getTrainSpeed } from '../../../shared/services/trainProperties';
 import { getCityNameAtPosition } from '../../../shared/services/cityPositionResolver';
 import { capture as captureSnapshot } from './WorldSnapshotService';
+import { drawOutOfMajorCities } from './majorCityBuildDirection';
 
 export interface ExecutionResult {
   success: boolean;
@@ -364,7 +365,10 @@ export class TurnExecutor {
     snapshot: WorldSnapshot,
     startTime: number,
   ): Promise<ExecutionResult> {
-    const plannedSegments = plan.segments ?? [];
+    // A section into a major city is drawn out of the city when that is
+    // cheaper (issue #223). Done here, after planning, because the planners
+    // read the end of a build as the milepost it reached.
+    const plannedSegments = drawOutOfMajorCities(plan.segments ?? [], snapshot.bot.existingSegments);
     const plannedCost = plan.estimatedCost ?? plannedSegments.reduce((s, seg) => s + seg.cost, 0);
 
     // Delegate to PlayerService — validation, pricing, UPSERT + money deduction in a transaction

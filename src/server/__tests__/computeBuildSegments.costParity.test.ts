@@ -15,6 +15,10 @@ import { getWaterCrossingExtraCost } from '../../shared/config/waterCrossings';
  * ferry port costs nothing (before the water surcharge) when the bot's
  * existing track already touches either port of that line. Every segment the
  * bot builder returns on the real map must carry exactly that cost.
+ *
+ * Updated for #223: a segment that enters a major city from outside is drawn
+ * out of the city when the bot builds it, so it carries the cheaper of the two
+ * directions' costs.
  */
 describe('computeBuildSegments segment cost parity with pre-#307 formula', () => {
   beforeEach(() => _resetCache());
@@ -30,7 +34,16 @@ describe('computeBuildSegments segment cost parity with pre-#307 formula', () =>
     ferryPartner.set(bKey, aKey);
   }
 
+  const majorCityKeys = getMajorCityLookup();
+
   function expectedBotSegmentCost(from: GridCoord, to: GridCoord, existing: TrackSegment[]): number {
+    const inward = expectedDirectedCost(from, to, existing);
+    const entersMajorCity =
+      majorCityKeys.has(`${to.row},${to.col}`) && !majorCityKeys.has(`${from.row},${from.col}`);
+    return entersMajorCity ? Math.min(inward, expectedDirectedCost(to, from, existing)) : inward;
+  }
+
+  function expectedDirectedCost(from: GridCoord, to: GridCoord, existing: TrackSegment[]): number {
     const toKey = `${to.row},${to.col}`;
     const toData = loadGridPoints().get(toKey)!;
     const touched = new Set<string>(
