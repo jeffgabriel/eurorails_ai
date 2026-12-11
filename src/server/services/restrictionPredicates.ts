@@ -115,6 +115,38 @@ export function isBuildBlockedAtMilepost(
   return { blocked: false };
 }
 
+/**
+ * Return whether building the track section `from` → `to` is blocked for
+ * `playerId`, and at which milepost.
+ *
+ * A Snow card forbids railbuilding *in* the blocked mileposts, so a section is
+ * blocked when either of its ends is one: it may neither be built to a blocked
+ * milepost nor out of one the player's track already reaches. The destination
+ * is reported first when both ends are blocked.
+ */
+export function isBuildBlockedForSection(
+  restrictions: BuildRestriction[],
+  section: { from: { row: number; col: number }; to: { row: number; col: number } },
+  playerId: string,
+):
+  | {
+      blocked: true;
+      reason: 'blocked_terrain' | 'no_build_for_player';
+      restriction: BuildRestriction;
+      /** Key ("row,col") of the end of the section the restriction applies at. */
+      milepostKey: string;
+    }
+  | { blocked: false } {
+  for (const end of [section.to, section.from]) {
+    const milepostKey = `${end.row},${end.col}`;
+    const result = isBuildBlockedAtMilepost(restrictions, milepostKey, playerId);
+    if (result.blocked) {
+      return { ...result, milepostKey };
+    }
+  }
+  return { blocked: false };
+}
+
 // ── Flood ────────────────────────────────────────────────────────────────────
 
 /**

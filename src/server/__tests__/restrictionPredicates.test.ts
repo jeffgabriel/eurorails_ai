@@ -28,6 +28,7 @@ import {
   isMovementOnOwnRailBlocked,
   isMovementHalfRate,
   isBuildBlockedAtMilepost,
+  isBuildBlockedForSection,
   isFloodRebuildBlocked,
   isBotInPendingLostTurns,
   getCityMilepointKey,
@@ -247,6 +248,42 @@ describe('isBuildBlockedAtMilepost', () => {
 
   it('returns blocked:false for empty restrictions', () => {
     expect(isBuildBlockedAtMilepost([], '3,3', 'player-1').blocked).toBe(false);
+  });
+});
+
+// ── isBuildBlockedForSection ──────────────────────────────────────────────────
+
+describe('isBuildBlockedForSection', () => {
+  const section = { from: { row: 3, col: 3 }, to: { row: 3, col: 4 } };
+
+  it('blocks a section built to a milepost in the blocked zone', () => {
+    const restriction: BuildRestriction = { type: 'blocked_terrain', zone: ['3,4'] };
+    const result = isBuildBlockedForSection([restriction], section, 'player-1');
+    expect(result).toEqual({ blocked: true, reason: 'blocked_terrain', restriction, milepostKey: '3,4' });
+  });
+
+  it('blocks a section built out of a milepost in the blocked zone', () => {
+    const restriction: BuildRestriction = { type: 'blocked_terrain', zone: ['3,3'] };
+    const result = isBuildBlockedForSection([restriction], section, 'player-1');
+    expect(result).toEqual({ blocked: true, reason: 'blocked_terrain', restriction, milepostKey: '3,3' });
+  });
+
+  it('reports the destination when both ends are in the blocked zone', () => {
+    const restriction: BuildRestriction = { type: 'blocked_terrain', zone: ['3,3', '3,4'] };
+    const result = isBuildBlockedForSection([restriction], section, 'player-1');
+    expect(result.blocked && result.milepostKey).toBe('3,4');
+  });
+
+  it('does not block a section with neither end in the blocked zone', () => {
+    const restriction: BuildRestriction = { type: 'blocked_terrain', zone: ['9,9'] };
+    expect(isBuildBlockedForSection([restriction], section, 'player-1').blocked).toBe(false);
+  });
+
+  it('blocks every section for the player under Rail Strike, and no one else', () => {
+    const restriction: BuildRestriction = { type: 'no_build_for_player', targetPlayerId: 'player-1' };
+    const result = isBuildBlockedForSection([restriction], section, 'player-1');
+    expect(result.blocked && result.reason).toBe('no_build_for_player');
+    expect(isBuildBlockedForSection([restriction], section, 'player-2').blocked).toBe(false);
   });
 });
 
