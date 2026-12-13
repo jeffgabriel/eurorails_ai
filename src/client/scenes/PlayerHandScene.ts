@@ -1,5 +1,5 @@
 import "phaser";
-import { FullGameState } from "../../shared/types/GameTypes";
+import { FullGameState, Player } from "../../shared/types/GameTypes";
 import { TrainCard } from "../components/TrainCard";
 import { DemandCard } from "../components/DemandCard";
 import { GameStateService } from "../services/GameStateService";
@@ -21,6 +21,17 @@ import {
   isPanelWiderThanScreen,
   PANEL_SWIPE_THRESHOLD_PX,
 } from "../utils/panelScroll";
+
+/** One train the local player could buy, and whether they may buy it now. */
+interface TrainPurchaseOption {
+  kind: "upgrade" | "crossgrade";
+  targetTrainType: TrainType;
+  cost: number;
+  title: string;
+  subtitle: string;
+  enabled: boolean;
+  disabledReason?: string;
+}
 
 interface PlayerHandSceneData {
   gameState: FullGameState;
@@ -482,34 +493,29 @@ export class PlayerHandScene extends Phaser.Scene {
     return `train_card_${trainType.toLowerCase().replace(/[_\s-]+/g, "")}`;
   }
 
-  private openTrainPurchaseModal(): void {
-    if (this.trainPurchaseModal) {
-      this.closeTrainPurchaseModal();
-    }
-    // If actions is open, close it before opening the dedicated upgrade dialog.
-    this.closeActionsModal();
-
-    const localPlayer = this.getLocalPlayer();
-    if (!localPlayer) return;
-
-    const isLocalPlayerActive = this.gameStateService?.isLocalPlayerActive?.() ?? false;
-    if (!isLocalPlayerActive) return;
-
+  /**
+   * The train purchases on offer to the local player, each with whether it is
+   * allowed right now and, if not, why.
+   */
+  private getTrainPurchaseOptions(localPlayer: Player): TrainPurchaseOption[] {
+    // An upgrade replaces track building, and comes AFTER the train's
+    // movement. So only track built this turn blocks it — not the undo stack,
+    // which also holds moves, pickups and deliveries (issue #351).
     const turnBuildCost = this.getTurnBuildCostThisTurn(localPlayer);
-    const hasAnyTrackThisTurn =
-      this.isDrawingMode || (this.canUndo ? this.canUndo() : false) || turnBuildCost > 0;
+    // Committed sections count whatever they cost: the server refuses an
+    // upgrade after any build this turn, including a free one.
+    const hasBuiltTrackThisTurn =
+      turnBuildCost > 0 ||
+      (this.trackDrawingManager.segmentsDrawnThisTurn?.length ?? 0) > 0 ||
+      (this.trackDrawingManager.hasDrawnThisTurn?.() ?? false);
+    const hasAnyTrackThisTurn = this.isDrawingMode || hasBuiltTrackThisTurn;
+    const upgradeBlockReason = hasBuiltTrackThisTurn
+      ? "Must upgrade before building"
+      : "Exit build mode first";
 
-    const options: Array<{
-      kind: "upgrade" | "crossgrade";
-      targetTrainType: TrainType;
-      cost: number;
-      title: string;
-      subtitle: string;
-      enabled: boolean;
-      disabledReason?: string;
-    }> = [];
+    const options: TrainPurchaseOption[] = [];
 
-    const needsMoney = (cost: number) => localPlayer.money < cost;
+    const needsMoney = (cost: number): boolean => localPlayer.money < cost;
 
     // A crossgrade shares the turn's budget with track: allowed after at most
     // CROSSGRADE_TRACK_LIMIT of track, and the unsettled track bill is reserved
@@ -531,7 +537,7 @@ export class PlayerHandScene extends Phaser.Scene {
       const baseReason = needsMoney(20)
         ? "Need 20M"
         : hasAnyTrackThisTurn
-          ? "Must upgrade before building"
+          ? upgradeBlockReason
           : undefined;
 
       options.push(
@@ -563,7 +569,7 @@ export class PlayerHandScene extends Phaser.Scene {
         title: "Superfreight",
         subtitle: "3 loads, 12 moves",
         enabled: canUpgrade,
-        disabledReason: canUpgrade ? undefined : (needsMoney(20) ? "Need 20M" : "Must upgrade before building"),
+        disabledReason: canUpgrade ? undefined : (needsMoney(20) ? "Need 20M" : upgradeBlockReason),
       });
 
       const { canCrossgrade, crossgradeDisabledReason } = crossgradeGate();
@@ -585,7 +591,7 @@ export class PlayerHandScene extends Phaser.Scene {
         title: "Superfreight",
         subtitle: "3 loads, 12 moves",
         enabled: canUpgrade,
-        disabledReason: canUpgrade ? undefined : (needsMoney(20) ? "Need 20M" : "Must upgrade before building"),
+        disabledReason: canUpgrade ? undefined : (needsMoney(20) ? "Need 20M" : upgradeBlockReason),
       });
 
       const { canCrossgrade, crossgradeDisabledReason } = crossgradeGate();
@@ -601,6 +607,24 @@ export class PlayerHandScene extends Phaser.Scene {
     } else {
       // Superfreight: no upgrade options
     }
+
+    return options;
+  }
+
+  private openTrainPurchaseModal(): void {
+    if (this.trainPurchaseModal) {
+      this.closeTrainPurchaseModal();
+    }
+    // If actions is open, close it before opening the dedicated upgrade dialog.
+    this.closeActionsModal();
+
+    const localPlayer = this.getLocalPlayer();
+    if (!localPlayer) return;
+
+    const isLocalPlayerActive = this.gameStateService?.isLocalPlayerActive?.() ?? false;
+    if (!isLocalPlayerActive) return;
+
+    const options = this.getTrainPurchaseOptions(localPlayer);
 
     const modalRoot = this.add.container(0, 0).setDepth(1200);
     const backdrop = this.add
@@ -1046,6 +1070,18 @@ export class PlayerHandScene extends Phaser.Scene {
     }
   }
 
+  /** Best-effort: empty the local per-turn undo stack (owned by GameScene's UIManager). */
+  private clearTurnUndoStack(): void {
+    try {
+      const gameScene = this.scene.get("GameScene") as any;
+      if (gameScene?.uiManager && typeof gameScene.uiManager.clearTurnUndoStack === "function") {
+        gameScene.uiManager.clearTurnUndoStack();
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
   private async handleTrainPurchase(kind: "upgrade" | "crossgrade", targetTrainType: TrainType): Promise<void> {
     const result = await this.gameStateService.purchaseTrainType(kind, targetTrainType);
     if (!result.ok) {
@@ -1070,6 +1106,11 @@ export class PlayerHandScene extends Phaser.Scene {
       // A crossgrade's cost comes out of the turn's budget; the rest may go to track.
       this.trackDrawingManager.setTurnBuildLimit(CROSSGRADE_TRACK_LIMIT);
     }
+
+    // A purchase cannot be undone, and the server will not undo past it: the
+    // moves, pickups and deliveries made before it are final. Drop them so the
+    // Undo button does not offer an undo the server refuses.
+    this.clearTurnUndoStack();
 
     // Refresh our local view of game state (same object reference updated by GameStateService)
     this.gameState = this.gameStateService.getGameState();
@@ -1353,15 +1394,8 @@ export class PlayerHandScene extends Phaser.Scene {
         return;
       }
 
-      // Best-effort: clear local per-turn undo stack (restart requires a clean state anyway).
-      try {
-        const gameScene = this.scene.get("GameScene") as any;
-        if (gameScene?.uiManager && typeof gameScene.uiManager.clearTurnUndoStack === "function") {
-          gameScene.uiManager.clearTurnUndoStack();
-        }
-      } catch {
-        // non-fatal
-      }
+      // Restart requires a clean state anyway.
+      this.clearTurnUndoStack();
 
       // Best-effort: refresh tracks immediately (also happens via track:updated socket).
       try {
