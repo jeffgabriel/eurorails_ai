@@ -17,7 +17,7 @@ import {
   GameContext,
   TerrainType,
 } from '../../../shared/types/GameTypes';
-import { TURN_BUILD_BUDGET } from '../../../shared/constants/gameRules';
+import { CROSSGRADE_COST, TURN_BUILD_BUDGET } from '../../../shared/constants/gameRules';
 import { getMajorCityLookup } from '../../../shared/services/majorCityGroups';
 import {
   countSectionsAtMilepost,
@@ -81,10 +81,15 @@ export class TurnValidator {
     return [plan];
   }
 
-  /** Phase B cannot contain both BUILD and UPGRADE actions. */
+  /**
+   * Phase B cannot contain both BUILD and a full UPGRADE. A crossgrade (5M) may
+   * share the turn with track; PHASE_B_BUDGET_CAP keeps the total within 20M.
+   */
   private static checkBuildUpgradeExclusion(steps: TurnPlan[]): HardGateResult {
     const hasBuild = steps.some(s => s.type === AIActionType.BuildTrack);
-    const hasUpgrade = steps.some(s => s.type === AIActionType.UpgradeTrain);
+    const hasUpgrade = steps.some(
+      s => s.type === AIActionType.UpgradeTrain && (s as TurnPlanUpgradeTrain).cost !== CROSSGRADE_COST,
+    );
 
     if (hasBuild && hasUpgrade) {
       return {
