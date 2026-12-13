@@ -81,10 +81,15 @@ export class TurnValidator {
     return [plan];
   }
 
-  /** Phase B cannot contain both BUILD and UPGRADE actions. */
+  /**
+   * Phase B cannot contain both BUILD and a full UPGRADE. A crossgrade (5M) may
+   * share the turn with track; PHASE_B_BUDGET_CAP keeps the total within 20M.
+   */
   private static checkBuildUpgradeExclusion(steps: TurnPlan[]): HardGateResult {
     const hasBuild = steps.some(s => s.type === AIActionType.BuildTrack);
-    const hasUpgrade = steps.some(s => s.type === AIActionType.UpgradeTrain);
+    const hasUpgrade = steps.some(
+      s => s.type === AIActionType.UpgradeTrain && (s as TurnPlanUpgradeTrain).cost !== 5,
+    );
 
     if (hasBuild && hasUpgrade) {
       return {

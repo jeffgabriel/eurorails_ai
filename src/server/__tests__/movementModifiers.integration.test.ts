@@ -669,21 +669,74 @@ describe('Movement modifiers (#313)', () => {
       }
     });
 
-    it('refuses any purchase after track was built this turn', async () => {
-      for (const [kind, from, to] of [
-        ['upgrade', TrainType.Freight, TrainType.FastFreight],
-        ['crossgrade', TrainType.FastFreight, TrainType.HeavyFreight],
-      ] as Array<['upgrade' | 'crossgrade', TrainType, TrainType]>) {
-        await createGame({ trainType: from });
-        await db.query(
-          'UPDATE player_tracks SET turn_build_cost = 1 WHERE game_id = $1 AND player_id = $2',
-          [gameId, moverPlayerId]
-        );
-        await expectRefusedUnchanged(await purchase(kind, to), from);
-      }
+    function buildFromBerlin(): request.Test {
+      // Berlin milepost (24,51) -> clear (24,50) is a legal first build.
+      return request(app)
+        .post('/api/tracks/build')
+        .set('Authorization', `Bearer ${moverToken}`)
+        .send({ gameId, path: [{ row: 24, col: 51 }, { row: 24, col: 50 }] });
+    }
+
+    async function setTrackSpentThisTurn(amount: number): Promise<void> {
+      await db.query(
+        'UPDATE player_tracks SET turn_build_cost = $1 WHERE game_id = $2 AND player_id = $3',
+        [amount, gameId, moverPlayerId]
+      );
+    }
+
+    it('refuses an upgrade after any track was built this turn', async () => {
+      await createGame({ trainType: TrainType.Freight });
+      await setTrackSpentThisTurn(1);
+      await expectRefusedUnchanged(await purchase('upgrade', TrainType.FastFreight), TrainType.Freight);
     });
 
-    it('refuses a second purchase, and track building, after a purchase this turn', async () => {
+    it('allows a crossgrade after up to 15M of track this turn (#343)', async () => {
+      await createGame({ trainType: TrainType.FastFreight });
+      await setTrackSpentThisTurn(15);
+
+      expect((await purchase('crossgrade', TrainType.HeavyFreight)).status).toBe(200);
+      const row = await moverRow();
+      expect(row.train_type).toBe(TrainType.HeavyFreight);
+      expect(Number(row.money)).toBe(45);
+    });
+
+    it('refuses a crossgrade after more than 15M of track this turn (#343)', async () => {
+      await createGame({ trainType: TrainType.FastFreight });
+      await setTrackSpentThisTurn(16);
+
+      const res = await purchase('crossgrade', TrainType.HeavyFreight);
+      await expectRefusedUnchanged(res, TrainType.FastFreight);
+      expect(res.body.details ?? res.body.error).toMatch(/more than 15M/);
+    });
+
+    it('refuses track building after an upgrade this turn', async () => {
+      await createGame({ trainType: TrainType.Freight });
+      expect((await purchase('upgrade', TrainType.FastFreight)).status).toBe(200);
+
+      const build = await buildFromBerlin();
+      expect(build.status).toBe(409);
+      expect(build.body.code).toBe('TrainPurchasedThisTurn');
+    });
+
+    it('allows track after a crossgrade, within the 15M left of the turn (#343)', async () => {
+      await createGame({ trainType: TrainType.FastFreight });
+      expect((await purchase('crossgrade', TrainType.HeavyFreight)).status).toBe(200);
+
+      expect((await buildFromBerlin()).status).toBe(200);
+    });
+
+    it('caps track after a crossgrade at 15M for the turn (#343)', async () => {
+      await createGame({ trainType: TrainType.FastFreight });
+      await setTrackSpentThisTurn(15);
+      expect((await purchase('crossgrade', TrainType.HeavyFreight)).status).toBe(200);
+
+      // 15M of track + the 5M crossgrade use the whole 20M.
+      const build = await buildFromBerlin();
+      expect(build.status).toBe(409);
+      expect(build.body.code).toBe('TurnBudgetExceeded');
+    });
+
+    it('refuses a second purchase in the same turn', async () => {
       await createGame({ trainType: TrainType.FastFreight });
       expect((await purchase('crossgrade', TrainType.HeavyFreight)).status).toBe(200);
 
@@ -691,14 +744,6 @@ describe('Movement modifiers (#313)', () => {
       expect(again.status).toBeGreaterThanOrEqual(400);
       expect(again.status).toBeLessThan(500);
       expect((await moverRow()).train_type).toBe(TrainType.HeavyFreight);
-
-      // Berlin milepost (24,51) -> clear (24,50) is a legal first build otherwise.
-      const build = await request(app)
-        .post('/api/tracks/build')
-        .set('Authorization', `Bearer ${moverToken}`)
-        .send({ gameId, path: [{ row: 24, col: 51 }, { row: 24, col: 50 }] });
-      expect(build.status).toBe(409);
-      expect(build.body.code).toBe('TrainPurchasedThisTurn');
     });
   });
 

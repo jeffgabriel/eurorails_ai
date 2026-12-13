@@ -550,17 +550,22 @@ export class PlayerHandScene extends Phaser.Scene {
         disabledReason: canUpgrade ? undefined : (needsMoney(20) ? "Need 20M" : "Must upgrade before building"),
       });
 
-      const canCrossgrade = !needsMoney(5) && !hasAnyTrackThisTurn;
+      // A crossgrade shares the turn's 20M with track: allowed after at most 15M.
+      const canCrossgrade = !needsMoney(5) && !this.isDrawingMode && turnBuildCost <= 15;
       options.push({
         kind: "crossgrade",
         targetTrainType: TrainType.HeavyFreight,
         cost: 5,
         title: "Crossgrade: Heavy",
-        subtitle: "3 loads, 9 moves",
+        subtitle: "3 loads, 9 moves (limit 15M build)",
         enabled: canCrossgrade,
         disabledReason: canCrossgrade
           ? undefined
-          : (needsMoney(5) ? "Need 5M" : "Must crossgrade before building"),
+          : (needsMoney(5)
+            ? "Need 5M"
+            : this.isDrawingMode
+              ? "Finish building first"
+              : "Track spend must be ≤ 15M"),
       });
     } else if (localPlayer.trainType === TrainType.HeavyFreight) {
       const canUpgrade = !needsMoney(20) && !hasAnyTrackThisTurn;
@@ -574,17 +579,22 @@ export class PlayerHandScene extends Phaser.Scene {
         disabledReason: canUpgrade ? undefined : (needsMoney(20) ? "Need 20M" : "Must upgrade before building"),
       });
 
-      const canCrossgrade = !needsMoney(5) && !hasAnyTrackThisTurn;
+      // A crossgrade shares the turn's 20M with track: allowed after at most 15M.
+      const canCrossgrade = !needsMoney(5) && !this.isDrawingMode && turnBuildCost <= 15;
       options.push({
         kind: "crossgrade",
         targetTrainType: TrainType.FastFreight,
         cost: 5,
         title: "Crossgrade: Fast",
-        subtitle: "2 loads, 12 moves",
+        subtitle: "2 loads, 12 moves (limit 15M build)",
         enabled: canCrossgrade,
         disabledReason: canCrossgrade
           ? undefined
-          : (needsMoney(5) ? "Need 5M" : "Must crossgrade before building"),
+          : (needsMoney(5)
+            ? "Need 5M"
+            : this.isDrawingMode
+              ? "Finish building first"
+              : "Track spend must be ≤ 15M"),
       });
     } else {
       // Superfreight: no upgrade options
@@ -1040,6 +1050,8 @@ export class PlayerHandScene extends Phaser.Scene {
       const msg = (result.errorMessage || "Purchase failed").toLowerCase();
       if (msg.includes("too many loads")) {
         this.showToast("Current loads could not be transferred to new train.");
+      } else if (msg.includes("more than 15m")) {
+        this.showToast("Crossgrade requires track spend ≤ 15M this turn.");
       } else if (msg.includes("insufficient")) {
         this.showToast("Insufficient funds for that train change.");
       } else {
@@ -1049,8 +1061,13 @@ export class PlayerHandScene extends Phaser.Scene {
     }
 
     // Apply per-turn build rules locally
-    // Any train purchase takes the place of building: no drawing for the rest of the turn.
-    this.trackDrawingManager.setDrawingDisabledForTurn(true);
+    if (kind === "upgrade") {
+      // An upgrade takes the place of building: no drawing for the rest of the turn.
+      this.trackDrawingManager.setDrawingDisabledForTurn(true);
+    } else {
+      // A crossgrade's 5M comes out of the turn's 20M: 15M is left for track.
+      this.trackDrawingManager.setTurnBuildLimit(15);
+    }
 
     // Refresh our local view of game state (same object reference updated by GameStateService)
     this.gameState = this.gameStateService.getGameState();

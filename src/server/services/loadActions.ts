@@ -83,10 +83,16 @@ export interface TurnActionTrainPurchase {
 
 /** True when the turn's action log holds a train upgrade or crossgrade. */
 export function hasTrainPurchase(actions: unknown): boolean {
-  return (
-    Array.isArray(actions) &&
-    actions.some((action: unknown): boolean => (action as { kind?: unknown } | null)?.kind === "purchase")
+  return trainPurchaseOf(actions) !== null;
+}
+
+/** The turn's train upgrade or crossgrade entry, or null when there is none. */
+export function trainPurchaseOf(actions: unknown): TurnActionTrainPurchase | null {
+  if (!Array.isArray(actions)) return null;
+  const found = actions.find(
+    (action: unknown): boolean => (action as { kind?: unknown } | null)?.kind === "purchase",
   );
+  return (found as TurnActionTrainPurchase | undefined) ?? null;
 }
 
 export interface TrainGridPosition {
