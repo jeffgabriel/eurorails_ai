@@ -343,7 +343,7 @@ describe('PlayerService Integration Tests', () => {
             ).rejects.toThrow('Cannot upgrade after building track this turn');
         });
 
-        it('should allow crossgrade after up to 15M of track this turn', async () => {
+        it('should allow crossgrade after 12M of track this turn', async () => {
             const playerId = uuidv4();
             const userId = uuidv4();
             await createTestPlayer(gameId, {

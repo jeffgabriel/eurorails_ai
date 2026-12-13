@@ -709,6 +709,31 @@ describe('Movement modifiers (#313)', () => {
       expect(res.body.details ?? res.body.error).toMatch(/more than 15M/);
     });
 
+    it('refuses a crossgrade that would spend cash owed for this turn\'s track', async () => {
+      await createGame({ trainType: TrainType.FastFreight });
+      await db.query('UPDATE players SET money = 10 WHERE id = $1', [moverPlayerId]);
+      await setTrackSpentThisTurn(10);
+
+      const res = await purchase('crossgrade', TrainType.HeavyFreight);
+      expect(res.status).toBe(400);
+      expect(res.body.details).toMatch(/Insufficient funds/);
+      const row = await moverRow();
+      expect(row.train_type).toBe(TrainType.FastFreight);
+      expect(Number(row.money)).toBe(10);
+    });
+
+    it('lets the turn end after a crossgrade that leaves exactly the track bill', async () => {
+      await createGame({ trainType: TrainType.FastFreight });
+      await db.query('UPDATE players SET money = 15 WHERE id = $1', [moverPlayerId]);
+      await setTrackSpentThisTurn(10);
+
+      expect((await purchase('crossgrade', TrainType.HeavyFreight)).status).toBe(200);
+      expect(Number((await moverRow()).money)).toBe(10);
+
+      await PlayerService.endTurnForUser(gameId, moverUserId);
+      expect(Number((await moverRow()).money)).toBe(0);
+    });
+
     it('refuses track building after an upgrade this turn', async () => {
       await createGame({ trainType: TrainType.Freight });
       expect((await purchase('upgrade', TrainType.FastFreight)).status).toBe(200);

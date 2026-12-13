@@ -17,7 +17,7 @@ import {
   GameContext,
   TerrainType,
 } from '../../../shared/types/GameTypes';
-import { TURN_BUILD_BUDGET } from '../../../shared/constants/gameRules';
+import { CROSSGRADE_COST, TURN_BUILD_BUDGET } from '../../../shared/constants/gameRules';
 import { getMajorCityLookup } from '../../../shared/services/majorCityGroups';
 import {
   countSectionsAtMilepost,
@@ -88,7 +88,7 @@ export class TurnValidator {
   private static checkBuildUpgradeExclusion(steps: TurnPlan[]): HardGateResult {
     const hasBuild = steps.some(s => s.type === AIActionType.BuildTrack);
     const hasUpgrade = steps.some(
-      s => s.type === AIActionType.UpgradeTrain && (s as TurnPlanUpgradeTrain).cost !== 5,
+      s => s.type === AIActionType.UpgradeTrain && (s as TurnPlanUpgradeTrain).cost !== CROSSGRADE_COST,
     );
 
     if (hasBuild && hasUpgrade) {

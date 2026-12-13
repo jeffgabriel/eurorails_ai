@@ -1,7 +1,12 @@
 import { db } from "../db/index";
 import { Player, Game, GameStatus, TrainType, TRAIN_PROPERTIES, TRACK_USAGE_FEE, TerrainType } from "../../shared/types/GameTypes";
 import { getTrainCapacity } from "../../shared/services/trainProperties";
-import { TURN_BUILD_BUDGET } from "../../shared/constants/gameRules";
+import {
+  CROSSGRADE_COST,
+  CROSSGRADE_TRACK_LIMIT,
+  TURN_BUILD_BUDGET,
+  UPGRADE_COST,
+} from "../../shared/constants/gameRules";
 import { PoolClient, QueryResult } from "pg";
 import { v4 as uuidv4 } from "uuid";
 import { DemandDeckService } from "./demandDeckService";
@@ -78,11 +83,6 @@ import {
  * Statuses for the actions the hand UI offers from the first build turn on:
  * train purchase, discard hand, borrow and restart.
  */
-/** ECU cost of a train upgrade; it takes the whole turn's build budget. */
-const UPGRADE_COST = 20;
-/** ECU cost of a crossgrade; up to TURN_BUILD_BUDGET minus this may go to track. */
-const CROSSGRADE_COST = 5;
-
 const MERCY_ACTION_STATUSES: readonly GameStatus[] = ["initialBuild", "active"];
 
 /**
@@ -2721,7 +2721,7 @@ export class PlayerService {
       }
       if (kind === "crossgrade" && trackSpentThisTurn + CROSSGRADE_COST > TURN_BUILD_BUDGET) {
         throw new Error(
-          `Cannot crossgrade after spending more than ${TURN_BUILD_BUDGET - CROSSGRADE_COST}M on track this turn`,
+          `Cannot crossgrade after spending more than ${CROSSGRADE_TRACK_LIMIT}M on track this turn`,
         );
       }
       // Validate target train type
@@ -2769,8 +2769,10 @@ export class PlayerService {
         throw new Error("Train is already that type");
       }
 
-      // Validate funds
-      if (currentMoney < cost) {
+      // Validate funds. A human's track this turn is not yet taken from money
+      // (turn_build_cost is charged at settlement), so that bill is reserved:
+      // a crossgrade may not spend cash the track already owes.
+      if (currentMoney - turnBuildCost < cost) {
         throw new Error("Insufficient funds");
       }
 
@@ -3150,7 +3152,12 @@ export class PlayerService {
         "No track may be built in a turn in which the train was upgraded",
       );
     }
-    const purchaseSpend = purchase ? Number(purchase.cost) || CROSSGRADE_COST : 0;
+    // Only a crossgrade gets here. The logged cost is server-written; fall back
+    // to the rule's cost only if the entry is malformed.
+    const loggedPurchaseCost = Number(purchase?.cost);
+    const purchaseSpend = purchase
+      ? (Number.isFinite(loggedPurchaseCost) ? loggedPurchaseCost : CROSSGRADE_COST)
+      : 0;
     const buildsThisTurn = buildActionsOf(actionsRow.rows[0]?.actions);
     const loggedSpend = buildsThisTurn.reduce(
       (sum: number, action: TurnActionBuild): number => sum + action.segment.cost,
