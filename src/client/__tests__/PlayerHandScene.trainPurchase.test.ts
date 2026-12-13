@@ -29,6 +29,7 @@ describe('PlayerHandScene train purchase options', () => {
   let committedBuildCost: number;
   let sessionBuildCost: number;
   let hasDrawn: boolean;
+  let committedSegments: unknown[];
 
   const optionsFor = (trainType: TrainType, money: number = 100): Option[] =>
     scene.getTrainPurchaseOptions({ id: 'p1', trainType, money });
@@ -37,6 +38,7 @@ describe('PlayerHandScene train purchase options', () => {
     committedBuildCost = 0;
     sessionBuildCost = 0;
     hasDrawn = false;
+    committedSegments = [];
 
     scene = Object.create(PlayerHandScene.prototype);
     scene.isDrawingMode = false;
@@ -46,6 +48,10 @@ describe('PlayerHandScene train purchase options', () => {
       getPlayerTrackState: (): { turnBuildCost: number } => ({ turnBuildCost: committedBuildCost }),
       getCurrentTurnBuildCost: (): number => sessionBuildCost,
       hasDrawnThisTurn: (): boolean => hasDrawn,
+      get segmentsDrawnThisTurn(): unknown[] {
+        return committedSegments;
+      },
+      setDrawingDisabledForTurn: jest.fn(),
     };
   });
 
@@ -105,6 +111,24 @@ describe('PlayerHandScene train purchase options', () => {
     expect(crossgrade.enabled).toBe(true);
   });
 
+  it('should block an upgrade after a committed section that cost nothing', () => {
+    committedSegments = [{ cost: 0 }];
+
+    const options = optionsFor(TrainType.Freight);
+
+    expect(options.every((o) => !o.enabled)).toBe(true);
+    expect(options[0].disabledReason).toBe('Must upgrade before building');
+  });
+
+  it('should block an upgrade when track is drawn but has no cost yet', () => {
+    hasDrawn = true;
+
+    const options = optionsFor(TrainType.Freight);
+
+    expect(options.every((o) => !o.enabled)).toBe(true);
+    expect(options[0].disabledReason).toBe('Must upgrade before building');
+  });
+
   it('should ask the player to leave build mode when nothing is drawn yet', () => {
     scene.isDrawingMode = true;
 
@@ -124,5 +148,41 @@ describe('PlayerHandScene train purchase options', () => {
 
   it('should offer nothing to a Superfreight', () => {
     expect(optionsFor(TrainType.Superfreight)).toEqual([]);
+  });
+
+  describe('after a purchase', () => {
+    let clearTurnUndoStack: jest.Mock;
+    let purchaseTrainType: jest.Mock;
+
+    beforeEach(() => {
+      clearTurnUndoStack = jest.fn();
+      purchaseTrainType = jest.fn();
+      const gameState = { players: [{ id: 'p1', trainState: { remainingMovement: 4 } }] };
+      scene.gameStateService = {
+        purchaseTrainType,
+        getGameState: (): unknown => gameState,
+        getLocalPlayerId: (): string => 'p1',
+      };
+      scene.scene = { get: (): unknown => ({ uiManager: { clearTurnUndoStack } }) };
+      scene.closeActionsModal = jest.fn();
+      scene.createUI = jest.fn();
+      scene.showToast = jest.fn();
+    });
+
+    it('should drop the undo stack, which the server will not undo past', async () => {
+      purchaseTrainType.mockResolvedValue({ ok: true });
+
+      await scene.handleTrainPurchase('upgrade', TrainType.FastFreight);
+
+      expect(clearTurnUndoStack).toHaveBeenCalledTimes(1);
+    });
+
+    it('should keep the undo stack when the purchase is refused', async () => {
+      purchaseTrainType.mockResolvedValue({ ok: false, errorMessage: 'Insufficient funds' });
+
+      await scene.handleTrainPurchase('upgrade', TrainType.FastFreight);
+
+      expect(clearTurnUndoStack).not.toHaveBeenCalled();
+    });
   });
 });

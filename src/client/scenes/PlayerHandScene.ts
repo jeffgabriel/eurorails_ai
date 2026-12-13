@@ -502,8 +502,12 @@ export class PlayerHandScene extends Phaser.Scene {
     // movement. So only track built this turn blocks it — not the undo stack,
     // which also holds moves, pickups and deliveries (issue #351).
     const turnBuildCost = this.getTurnBuildCostThisTurn(localPlayer);
+    // Committed sections count whatever they cost: the server refuses an
+    // upgrade after any build this turn, including a free one.
     const hasBuiltTrackThisTurn =
-      turnBuildCost > 0 || (this.trackDrawingManager.hasDrawnThisTurn?.() ?? false);
+      turnBuildCost > 0 ||
+      (this.trackDrawingManager.segmentsDrawnThisTurn?.length ?? 0) > 0 ||
+      (this.trackDrawingManager.hasDrawnThisTurn?.() ?? false);
     const hasAnyTrackThisTurn = this.isDrawingMode || hasBuiltTrackThisTurn;
     const upgradeBlockReason = hasBuiltTrackThisTurn
       ? "Must upgrade before building"
@@ -1066,6 +1070,18 @@ export class PlayerHandScene extends Phaser.Scene {
     }
   }
 
+  /** Best-effort: empty the local per-turn undo stack (owned by GameScene's UIManager). */
+  private clearTurnUndoStack(): void {
+    try {
+      const gameScene = this.scene.get("GameScene") as any;
+      if (gameScene?.uiManager && typeof gameScene.uiManager.clearTurnUndoStack === "function") {
+        gameScene.uiManager.clearTurnUndoStack();
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
   private async handleTrainPurchase(kind: "upgrade" | "crossgrade", targetTrainType: TrainType): Promise<void> {
     const result = await this.gameStateService.purchaseTrainType(kind, targetTrainType);
     if (!result.ok) {
@@ -1090,6 +1106,11 @@ export class PlayerHandScene extends Phaser.Scene {
       // A crossgrade's cost comes out of the turn's budget; the rest may go to track.
       this.trackDrawingManager.setTurnBuildLimit(CROSSGRADE_TRACK_LIMIT);
     }
+
+    // A purchase cannot be undone, and the server will not undo past it: the
+    // moves, pickups and deliveries made before it are final. Drop them so the
+    // Undo button does not offer an undo the server refuses.
+    this.clearTurnUndoStack();
 
     // Refresh our local view of game state (same object reference updated by GameStateService)
     this.gameState = this.gameStateService.getGameState();
@@ -1373,15 +1394,8 @@ export class PlayerHandScene extends Phaser.Scene {
         return;
       }
 
-      // Best-effort: clear local per-turn undo stack (restart requires a clean state anyway).
-      try {
-        const gameScene = this.scene.get("GameScene") as any;
-        if (gameScene?.uiManager && typeof gameScene.uiManager.clearTurnUndoStack === "function") {
-          gameScene.uiManager.clearTurnUndoStack();
-        }
-      } catch {
-        // non-fatal
-      }
+      // Restart requires a clean state anyway.
+      this.clearTurnUndoStack();
 
       // Best-effort: refresh tracks immediately (also happens via track:updated socket).
       try {
