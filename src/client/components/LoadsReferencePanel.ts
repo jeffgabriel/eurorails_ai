@@ -383,8 +383,9 @@ export class LoadsReferencePanel {
 
     // Background
     if (this.background) {
-      this.background.width = this.panelWidth;
-      this.background.height = this.panelHeight;
+      // setSize, not width/height: only setSize grows the input hit area, which is
+      // what keeps drags and wheel events on the panel from reaching the map.
+      this.background.setSize(this.panelWidth, this.panelHeight);
     }
 
     // Tabs
@@ -399,6 +400,9 @@ export class LoadsReferencePanel {
 
     tabsBar.x = tabsPadding;
     tabsBar.y = tabsPadding;
+    // On narrow screens the last tab is wider than the closed panel and would
+    // keep catching touches on the map beside the handle.
+    tabsBar.setVisible(this.isOpen);
 
     this.pages.forEach((_, idx) => {
       const tab = this.tabContainers[idx];
@@ -819,7 +823,7 @@ export class LoadsReferencePanel {
     (cell as any).__resourceData = resource;
 
     // Make cell interactive for tooltip display
-    cell.setInteractive({ useHandCursor: true });
+    this.makeCellInteractive(cell, cellWidth, cellHeight);
     cell.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       // Use pointer position for accurate tooltip placement (accounts for scroll)
       this.showResourceTooltip(resource, pointer.x, pointer.y);
@@ -834,6 +838,32 @@ export class LoadsReferencePanel {
     });
 
     return cell;
+  }
+
+  /**
+   * Make a grid cell interactive only where it is actually visible.
+   * The content mask clips drawing but not input, so without this check cells
+   * beyond the panel (or behind the closed handle) swallow touches on the map.
+   */
+  private makeCellInteractive(cell: any, width: number, height: number): void {
+    cell.setInteractive({
+      hitArea: new Phaser.Geom.Rectangle(0, 0, width, height),
+      hitAreaCallback: (
+        area: Phaser.Geom.Rectangle,
+        x: number,
+        y: number,
+        target: Phaser.GameObjects.Container,
+      ): boolean => {
+        if (!Phaser.Geom.Rectangle.Contains(area, x, y)) return false;
+        // x/y are relative to the cell's top-left; cells are center-origin.
+        const world = target.getWorldTransformMatrix();
+        return this.isPointerOverContent({
+          x: world.tx + x - width / 2,
+          y: world.ty + y - height / 2,
+        });
+      },
+      useHandCursor: true,
+    });
   }
 
   /**
@@ -1087,7 +1117,7 @@ export class LoadsReferencePanel {
     (cell as any).__cityData = city;
 
     // Make cell interactive for camera navigation
-    cell.setInteractive({ useHandCursor: true });
+    this.makeCellInteractive(cell, cellWidth, cellHeight);
 
     // Click to navigate camera to city
     cell.on("pointerdown", () => {
@@ -1440,7 +1470,7 @@ export class LoadsReferencePanel {
   /**
    * Check if pointer is over the content area
    */
-  private isPointerOverContent(pointer: Phaser.Input.Pointer): boolean {
+  private isPointerOverContent(pointer: { x: number; y: number }): boolean {
     if (!this.isOpen) return false;
 
     const activePage = this.pages[this.activePageIndex];
