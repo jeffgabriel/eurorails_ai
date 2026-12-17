@@ -1,4 +1,5 @@
 import {
+  computeDropConfirmLayout,
   computeLoadDialogLayout,
   LoadDialogLayout,
   LoadDialogRect,
@@ -241,4 +242,22 @@ describe('computeLoadDialogLayout', () => {
       );
     });
   });
+});
+
+describe('computeDropConfirmLayout', () => {
+  it.each([[320, 480], [390, 700], [700, 390], [1920, 1080]])(
+    'keeps the question and both buttons apart and on screen at %i x %i',
+    (width, height) => {
+      const layout = computeDropConfirmLayout(width, height);
+      const { cancelButton, confirmButton, message, scale } = layout;
+
+      expect(layout.panelWidth * scale).toBeLessThanOrEqual(width);
+      expect(layout.panelHeight * scale).toBeLessThanOrEqual(height);
+      expect(cancelButton.x).toBeGreaterThanOrEqual(-layout.panelWidth / 2);
+      expect(cancelButton.x + cancelButton.width).toBeLessThan(confirmButton.x);
+      expect(confirmButton.x + confirmButton.width).toBeLessThanOrEqual(layout.panelWidth / 2);
+      expect(confirmButton.y + confirmButton.height).toBeLessThanOrEqual(layout.panelHeight / 2);
+      expect(message.y).toBeLessThan(cancelButton.y);
+    },
+  );
 });

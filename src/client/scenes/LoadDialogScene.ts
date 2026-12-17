@@ -8,6 +8,7 @@ import { LoadType } from '../../shared/types/LoadTypes';
 import { UIManager } from '../components/UIManager';
 import { TurnActionManager } from '../components/TurnActionManager';
 import {
+    computeDropConfirmLayout,
     computeLoadDialogLayout,
     LoadDialogLayout,
     LoadDialogRect,
@@ -48,6 +49,8 @@ export class LoadDialogScene extends Scene {
     private resizeRelayoutTimer: Phaser.Time.TimerEvent | null = null;
     /** Bumped on every rebuild so a stale async rebuild can tell it was superseded. */
     private rebuildToken = 0;
+    /** Set while asking whether a drop may send the city's current load back to the tray. */
+    private pendingDrop: { loadType: LoadType; replaced: LoadType[] } | null = null;
 
     constructor() {
         super({ key: 'LoadDialogScene' });
@@ -76,12 +79,20 @@ export class LoadDialogScene extends Scene {
         this.onUpdateHandDisplay = data.onUpdateHandDisplay;
         this.uiManager = data.uiManager;
         this.turnActionManager = data.turnActionManager || null;
+        // Phaser reuses the scene object, so clear a question left open last time.
+        this.pendingDrop = null;
     }
 
     async create() {
         try {
             // Ensure LoadService is initialized before proceeding
             await this.loadService.loadInitialState(this.gameState.id);
+            try {
+                await this.loadService.refreshDroppedLoads(this.gameState.id);
+            } catch (error) {
+                // Still usable: the server checks every action against the real state.
+                console.error('Failed to refresh dropped loads:', error);
+            }
 
             // Keep input focused on this scene while open
             this.input.setTopOnly(true);
@@ -157,6 +168,11 @@ export class LoadDialogScene extends Scene {
             // A newer rebuild (or scene shutdown) superseded this one while it waited.
             if (token !== this.rebuildToken) return;
 
+            if (this.pendingDrop) {
+                this.showDropConfirmation(this.pendingDrop);
+                return;
+            }
+
             const trainLoads = this.player.trainState.loads || [];
             // Deliverable: loads on the train that have a demand card for this city
             const deliverableLoads = this.getDeliverableLoads(trainLoads);
@@ -227,6 +243,46 @@ export class LoadDialogScene extends Scene {
         }
     }
 
+    /** Replace the dialog's contents with the question whether to go ahead with a drop. */
+    private showDropConfirmation(drop: { loadType: LoadType; replaced: LoadType[] }): void {
+        const layout = computeDropConfirmLayout(this.scale.width, this.scale.height);
+
+        this.dialogContainer.removeAll(true);
+        this.errorText = null;
+        this.dialogContainer.setPosition(this.scale.width / 2, this.scale.height / 2);
+        this.dialogContainer.setScale(layout.scale);
+
+        const background = this.add.rectangle(
+            0, 0, layout.panelWidth, layout.panelHeight, 0x222222, 1.0
+        ).setOrigin(0.5);
+        const message = this.add.text(
+            layout.message.x, layout.message.y,
+            `Dropping ${drop.loadType} will return ${drop.replaced.join(' and ')} to the tray.\n`
+                + `${this.city.name} can only hold one dropped load.`,
+            {
+                color: "#ffffff",
+                fontSize: "16px",
+                wordWrap: { width: layout.message.wrapWidth, useAdvancedWrap: true },
+                align: "center",
+            }
+        ).setOrigin(0.5);
+
+        this.dialogContainer.add([
+            background,
+            message,
+            this.createButton(layout.cancelButton, "Cancel", () => {
+                this.pendingDrop = null;
+                void this.rebuildDialog();
+            }),
+            this.createButton(layout.confirmButton, `Drop ${drop.loadType}`, async (): Promise<void> => {
+                this.pendingDrop = null;
+                // Back to the load list first, so that a refusal has somewhere to show.
+                await this.rebuildDialog();
+                await this.performLoadDrop(drop.loadType);
+            }),
+        ]);
+    }
+
     /**
      * Reduce a text's font size until it fits maxWidth, down to minFontSize.
      * Returns false if it is still too wide at the minimum size.
@@ -283,15 +339,14 @@ export class LoadDialogScene extends Scene {
             const rect = section.buttons[index];
             if (!rect) return;
             this.dialogContainer.add(
-                this.createLoadButton(rect, item.loadType, item.count, item.callback)
+                this.createButton(rect, `${item.loadType} (${item.count})`, item.callback)
             );
         });
     }
 
-    private createLoadButton(
+    private createButton(
         rect: LoadDialogRect,
-        loadType: LoadType,
-        count: number,
+        label: string,
         callback: () => void
     ): Phaser.GameObjects.Container {
         const container = this.add.container(rect.x, rect.y);
@@ -300,7 +355,7 @@ export class LoadDialogScene extends Scene {
             .setOrigin(0)
             .setInteractive({ useHandCursor: true });
 
-        const text = this.add.text(10, rect.height / 2, `${loadType} (${count})`, {
+        const text = this.add.text(10, rect.height / 2, label, {
             color: "#ffffff",
             fontSize: "16px"
         }).setOrigin(0, 0.5);
@@ -498,7 +553,18 @@ export class LoadDialogScene extends Scene {
         }
     }
 
-    private async handleLoadDrop(loadType: LoadType) {
+    /** Drop a load, asking first when that sends another load back to the tray. */
+    private async handleLoadDrop(loadType: LoadType): Promise<void> {
+        const replaced = this.loadService.getLoadsReplacedByDrop(this.city.name, loadType);
+        if (replaced.length > 0) {
+            this.pendingDrop = { loadType, replaced };
+            await this.rebuildDialog();
+            return;
+        }
+        await this.performLoadDrop(loadType);
+    }
+
+    private async performLoadDrop(loadType: LoadType): Promise<void> {
         try {
             if (!this.player.trainState.loads) {
                 console.error('No loads found on train');

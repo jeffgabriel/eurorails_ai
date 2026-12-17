@@ -41,6 +41,9 @@ const NARROW_BUTTON_MIN_WIDTH = 150;
 const NARROW_BUTTON_GAP = 10;
 const NARROW_SECTION_GAP = 14;
 
+const CONFIRM_MAX_WIDTH = 420;
+const CONFIRM_MESSAGE_HEIGHT = 96;
+
 export type LoadDialogLayoutMode = 'wide' | 'narrow';
 
 export type LoadDialogSectionKey = 'pickup' | 'deliver' | 'drop';
@@ -81,6 +84,18 @@ export interface LoadDialogLayout {
   sections: Record<LoadDialogSectionKey, LoadDialogSectionLayout | null>;
   /** Centre point of the error line and its wrap width. */
   error: { x: number; y: number; wrapWidth: number };
+}
+
+/** Layout of the question asked before a drop that replaces the city's load. */
+export interface DropConfirmLayout {
+  panelWidth: number;
+  panelHeight: number;
+  /** Uniform scale for the whole dialog; 1 unless the panel cannot fit. */
+  scale: number;
+  /** Centre point of the question and its wrap width. */
+  message: { x: number; y: number; wrapWidth: number };
+  cancelButton: LoadDialogRect;
+  confirmButton: LoadDialogRect;
 }
 
 function buildWideSections(
@@ -225,5 +240,31 @@ export function computeLoadDialogLayout(
       y: panelHeight / 2 - BOTTOM_PADDING - ERROR_AREA_HEIGHT / 2,
       wrapWidth: panelWidth - 2 * PADDING,
     },
+  };
+}
+
+/** Lay out the drop confirmation for a viewport. */
+export function computeDropConfirmLayout(viewportWidth: number, viewportHeight: number): DropConfirmLayout {
+  const availableWidth = Math.max(1, viewportWidth - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
+  const availableHeight = Math.max(1, viewportHeight - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
+
+  const panelWidth = Math.max(MIN_PANEL_WIDTH, Math.min(CONFIRM_MAX_WIDTH, availableWidth));
+  const panelHeight = PADDING + CONFIRM_MESSAGE_HEIGHT + PADDING + LOAD_DIALOG_TOUCH_BUTTON_HEIGHT + PADDING;
+  const innerWidth = panelWidth - 2 * PADDING;
+  const left = -panelWidth / 2 + PADDING;
+  const top = -panelHeight / 2 + PADDING;
+  const button = {
+    y: top + CONFIRM_MESSAGE_HEIGHT + PADDING,
+    width: (innerWidth - NARROW_BUTTON_GAP) / 2,
+    height: LOAD_DIALOG_TOUCH_BUTTON_HEIGHT,
+  };
+
+  return {
+    panelWidth,
+    panelHeight,
+    scale: Math.min(1, availableWidth / panelWidth, availableHeight / panelHeight),
+    message: { x: 0, y: top + CONFIRM_MESSAGE_HEIGHT / 2, wrapWidth: innerWidth },
+    cancelButton: { ...button, x: left },
+    confirmButton: { ...button, x: left + button.width + NARROW_BUTTON_GAP },
   };
 }

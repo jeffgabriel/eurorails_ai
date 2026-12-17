@@ -5,7 +5,9 @@ import { LoadType } from '../../shared/types/LoadTypes';
 
 const mockLoadService = {
     loadInitialState: jest.fn(),
+    refreshDroppedLoads: jest.fn(),
     getCityLoadDetails: jest.fn(),
+    getLoadsReplacedByDrop: jest.fn(),
     applyServerUpdate: jest.fn(),
     adjustTrayCount: jest.fn(),
 };
@@ -140,6 +142,8 @@ describe('LoadDialogScene', () => {
         };
 
         mockLoadService.loadInitialState.mockResolvedValue(undefined);
+        mockLoadService.refreshDroppedLoads.mockResolvedValue(undefined);
+        mockLoadService.getLoadsReplacedByDrop.mockReturnValue([]);
         mockLoadService.getCityLoadDetails.mockReturnValue([{ loadType: LoadType.Imports, count: 3 }]);
 
         scene = new LoadDialogScene();
@@ -314,5 +318,82 @@ describe('LoadDialogScene', () => {
         expect(error).toBeDefined();
         const panel = rectangles[1];
         expect(Math.abs(error!.y)).toBeLessThan(panel.height! / 2);
+    });
+
+    describe('when a drop would replace the load already in the city', () => {
+        const WARNING = `Dropping ${LoadType.Machinery} will return ${LoadType.Oil} to the tray.\n`
+            + 'Hamburg can only hold one dropped load.';
+        const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+        beforeEach(async () => {
+            mockLoadService.getLoadsReplacedByDrop.mockReturnValue([LoadType.Oil]);
+            await openDialog();
+            pressButtonLabelled(`${LoadType.Machinery} (1)`);
+            await settle();
+        });
+
+        it('asks first, naming the load that goes back to the tray', () => {
+            expect(mockLoadService.getLoadsReplacedByDrop).toHaveBeenCalledWith('Hamburg', LoadType.Machinery);
+            expect(texts.map((entry) => entry.label)).toContain(WARNING);
+            expect(playerStateService.dropLoad).not.toHaveBeenCalled();
+        });
+
+        it('drops the load once confirmed', async () => {
+            playerStateService.dropLoad.mockResolvedValue({
+                ok: true,
+                result: { updatedLoads: [LoadType.Imports] },
+            });
+
+            pressButtonLabelled(`Drop ${LoadType.Machinery}`);
+            await settle();
+
+            expect(playerStateService.dropLoad).toHaveBeenCalledTimes(1);
+            expect(playerStateService.dropLoad).toHaveBeenCalledWith('Hamburg', LoadType.Machinery, 'game-1');
+            expect(player.trainState.loads).toEqual([LoadType.Imports]);
+        });
+
+        it('goes back to the load list without dropping when cancelled', async () => {
+            const textsBefore = texts.length;
+
+            pressButtonLabelled('Cancel');
+            await settle();
+
+            expect(playerStateService.dropLoad).not.toHaveBeenCalled();
+            expect(texts.slice(textsBefore).map((entry) => entry.label)).toContain('Drop Loads:');
+        });
+
+        it('keeps asking when the viewport is resized', async () => {
+            const textsBefore = texts.length;
+
+            setViewport(700, 390);
+            resizeHandler!();
+            await settle();
+
+            const redrawn = texts.slice(textsBefore).map((entry) => entry.label);
+            expect(redrawn).toContain(WARNING);
+            expect(redrawn).not.toContain('Drop Loads:');
+        });
+
+        it('starts with the load list when the dialog is opened again', async () => {
+            const textsBefore = texts.length;
+
+            await openDialog();
+
+            const redrawn = texts.slice(textsBefore).map((entry) => entry.label);
+            expect(redrawn).toContain('Drop Loads:');
+            expect(redrawn).not.toContain(WARNING);
+        });
+    });
+
+    it('fetches the dropped loads when it opens, and still opens if that fails', async () => {
+        const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        mockLoadService.refreshDroppedLoads.mockRejectedValue(new Error('offline'));
+
+        await openDialog();
+
+        expect(mockLoadService.refreshDroppedLoads).toHaveBeenCalledWith('game-1');
+        expect(texts.map((entry) => entry.label)).toContain('Drop Loads:');
+        expect(onClose).not.toHaveBeenCalled();
+        logged.mockRestore();
     });
 });
