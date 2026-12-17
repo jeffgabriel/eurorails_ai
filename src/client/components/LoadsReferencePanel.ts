@@ -67,6 +67,8 @@ export class LoadsReferencePanel {
   // Mask to clip grid content to panel bounds
   private contentMaskGraphics: Phaser.GameObjects.Graphics | null = null;
   private contentMask: Phaser.Display.Masks.GeometryMask | null = null;
+  // The area the mask leaves visible, in world coordinates
+  private contentMaskBounds: Phaser.Geom.Rectangle | null = null;
 
   // Scrollbar state
   private scrollOffset: number = 0;
@@ -383,8 +385,9 @@ export class LoadsReferencePanel {
 
     // Background
     if (this.background) {
-      this.background.width = this.panelWidth;
-      this.background.height = this.panelHeight;
+      // setSize, not width/height: only setSize grows the input hit area, which is
+      // what keeps drags and wheel events on the panel from reaching the map.
+      this.background.setSize(this.panelWidth, this.panelHeight);
     }
 
     // Tabs
@@ -399,6 +402,9 @@ export class LoadsReferencePanel {
 
     tabsBar.x = tabsPadding;
     tabsBar.y = tabsPadding;
+    // On narrow screens the last tab is wider than the closed panel and would
+    // keep catching touches on the map beside the handle.
+    tabsBar.setVisible(this.isOpen);
 
     this.pages.forEach((_, idx) => {
       const tab = this.tabContainers[idx];
@@ -470,6 +476,7 @@ export class LoadsReferencePanel {
       const maskY = this.root.y + contentTop;
       this.contentMaskGraphics.fillStyle(0xffffff);
       this.contentMaskGraphics.fillRect(maskX, maskY, contentWidth, contentHeight);
+      this.contentMaskBounds = new Phaser.Geom.Rectangle(maskX, maskY, contentWidth, contentHeight);
     }
 
     // Hide all content containers and scrollbar first
@@ -819,7 +826,7 @@ export class LoadsReferencePanel {
     (cell as any).__resourceData = resource;
 
     // Make cell interactive for tooltip display
-    cell.setInteractive({ useHandCursor: true });
+    this.makeCellInteractive(cell, cellWidth, cellHeight);
     cell.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       // Use pointer position for accurate tooltip placement (accounts for scroll)
       this.showResourceTooltip(resource, pointer.x, pointer.y);
@@ -834,6 +841,35 @@ export class LoadsReferencePanel {
     });
 
     return cell;
+  }
+
+  /**
+   * Make a grid cell interactive only where it is actually visible.
+   * The content mask clips drawing but not input, so without this check cells
+   * beyond the panel (or behind the closed handle) swallow touches on the map.
+   */
+  private makeCellInteractive(cell: any, width: number, height: number): void {
+    cell.setInteractive({
+      hitArea: new Phaser.Geom.Rectangle(0, 0, width, height),
+      hitAreaCallback: (
+        area: Phaser.Geom.Rectangle,
+        x: number,
+        y: number,
+        target: Phaser.GameObjects.Container,
+      ): boolean => {
+        if (!this.isOpen || !this.contentMaskBounds) return false;
+        if (!Phaser.Geom.Rectangle.Contains(area, x, y)) return false;
+        // Phaser adds the display origin before calling this, so x/y are relative to
+        // the cell's top-left, while the cell's own position is its center.
+        const world = target.getWorldTransformMatrix();
+        return Phaser.Geom.Rectangle.Contains(
+          this.contentMaskBounds,
+          world.tx + x - width / 2,
+          world.ty + y - height / 2,
+        );
+      },
+      useHandCursor: true,
+    });
   }
 
   /**
@@ -1087,7 +1123,7 @@ export class LoadsReferencePanel {
     (cell as any).__cityData = city;
 
     // Make cell interactive for camera navigation
-    cell.setInteractive({ useHandCursor: true });
+    this.makeCellInteractive(cell, cellWidth, cellHeight);
 
     // Click to navigate camera to city
     cell.on("pointerdown", () => {
@@ -1372,6 +1408,7 @@ export class LoadsReferencePanel {
       this.contentMaskGraphics = null;
     }
     this.contentMask = null;
+    this.contentMaskBounds = null;
 
     if (this.root) {
       this.root.destroy(true);
