@@ -89,20 +89,23 @@ export class CitySelectionManager extends SimpleDropDownList {
       return;
     }
     this.onCitySelected = onCitySelected;
-    this.on("button.click", (_dropDownList: any, _listPanel: any, selectedOption: any) => {
+    this.on("button.click", async (_dropDownList: any, _listPanel: any, selectedOption: any): Promise<void> => {
       const selectedCity = selectedOption.value;
       this.setText(selectedOption.text);
-      void this.onCitySelected(
-        playerId,
-        selectedCity.x,
-        selectedCity.y,
-        selectedCity.row,
-        selectedCity.col
-      ).then((): void => {
-        // The server may have refused; show where the train really is. The panel
-        // can have been rebuilt meanwhile, which destroys this list.
-        if (this.scene) this.setText(this.currentCityLabel());
-      });
+      try {
+        await this.onCitySelected(
+          playerId,
+          selectedCity.x,
+          selectedCity.y,
+          selectedCity.row,
+          selectedCity.col
+        );
+      } catch (error) {
+        console.error("Failed to place the train:", error);
+      }
+      // The server may have refused; show where the train really is. The panel
+      // can have been rebuilt meanwhile, which destroys this list.
+      if (this.scene) this.setText(this.currentCityLabel());
     });
   }
 
