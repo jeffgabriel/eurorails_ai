@@ -45,6 +45,25 @@ export class LoadService {
     this.isLoaded = true;
   }
 
+  /**
+   * Fetch the dropped chips again. Other players' drops and pickups are not
+   * pushed to this client, so the cached ones go stale between turns.
+   */
+  public async refreshDroppedLoads(gameId: string): Promise<void> {
+    this.replaceDroppedLoads(await api.getDroppedLoads(gameId));
+  }
+
+  /**
+   * The chips that would go back to the tray if `loadType` were dropped in
+   * `city`. A city holds one dropped chip, so a new one replaces it, except that
+   * a load the city produces goes straight to the tray itself. Swapping a chip
+   * for one of the same type changes nothing, so it is not reported.
+   */
+  public getLoadsReplacedByDrop(city: string, loadType: LoadType): LoadType[] {
+    if (this.cityProducesLoad(city, loadType)) return [];
+    return (this.droppedLoads.get(city) || []).filter(dropped => dropped !== loadType);
+  }
+
   public getCityLoadDetails(city: string): Array<{ loadType: LoadType; count: number }> {
     if (!this.isLoaded) {
       return [];
