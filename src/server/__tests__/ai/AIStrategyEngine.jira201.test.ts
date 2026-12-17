@@ -100,6 +100,7 @@ jest.mock('../../services/playerService', () => ({
     deliverLoadForUser: jest.fn().mockResolvedValue({ success: true, payment: 25 }),
     getPlayers: jest.fn().mockResolvedValue([]),
     purchaseTrainType: jest.fn().mockResolvedValue({ success: true }),
+    buildTrackForPlayer: jest.fn().mockResolvedValue({ remainingMoney: 30, cardsDrawnDuringAction: 0 }),
   },
 }));
 
@@ -195,6 +196,7 @@ import { getMemory } from '../../services/ai/BotMemory';
 import {
   AIActionType,
   TrainType,
+  TerrainType,
   WorldSnapshot,
   GameContext,
   StrategicRoute,
@@ -387,6 +389,48 @@ describe('JIRA-201: F1 injection drops BuildTrack when UpgradeTrain is injected'
 
     // (c) phaseBStripped must be false — the validator saw no BUILD_UPGRADE_EXCLUSION conflict
     expect(result.turnValidation?.phaseBStripped).toBe(false);
+  });
+
+  /**
+   * Issue #378: a crossgrade (5M) shares the turn with up to 15M of track. The
+   * server accepts the move, then the crossgrade, then the track.
+   */
+  it('keeps up to 15M of track when the purchase is a crossgrade', async () => {
+    mockGetMemory.mockResolvedValue(makeMemory(5));
+    const section = (col: number) => ({
+      from: { x: 0, y: 0, row: 11, col, terrain: TerrainType.Clear },
+      to: { x: 0, y: 0, row: 11, col: col + 1, terrain: TerrainType.Clear },
+      cost: 5,
+    });
+
+    mockTurnExecute.mockResolvedValue({
+      plans: [
+        { type: AIActionType.MoveTrain, path: [{ row: 10, col: 10 }, { row: 11, col: 10 }], fees: new Set<string>(), totalFee: 0 },
+        { type: AIActionType.BuildTrack, segments: [10, 11, 12, 13].map(section), targetCity: 'Berlin' },
+      ],
+      routeComplete: false,
+      routeAbandoned: false,
+      updatedRoute: makeActiveRoute(),
+      compositionTrace: defaultTrace,
+      hasDelivery: false,
+      pendingUpgradeAction: { type: AIActionType.UpgradeTrain, targetTrain: TrainType.HeavyFreight, cost: 5 },
+      upgradeSuppressionReason: null,
+    });
+
+    const result = await AIStrategyEngine.takeTurn('game-jira201', 'bot-jira201');
+
+    const { PlayerService } = jest.requireMock('../../services/playerService') as {
+      PlayerService: { purchaseTrainType: jest.Mock; moveTrainForUser: jest.Mock; buildTrackForPlayer: jest.Mock };
+    };
+    expect(result.success).toBe(true);
+    expect(result.turnValidation?.phaseBStripped).toBe(false);
+    expect(PlayerService.purchaseTrainType).toHaveBeenCalledWith(
+      'game-jira201', 'user-jira201', 'crossgrade', TrainType.HeavyFreight,
+    );
+    expect(PlayerService.buildTrackForPlayer.mock.calls[0][2]).toHaveLength(3);
+    const order = [PlayerService.moveTrainForUser, PlayerService.purchaseTrainType, PlayerService.buildTrackForPlayer]
+      .map((fn: jest.Mock): number => fn.mock.invocationCallOrder[0]);
+    expect(order).toEqual([...order].sort((a: number, b: number): number => a - b));
   });
 
   /**

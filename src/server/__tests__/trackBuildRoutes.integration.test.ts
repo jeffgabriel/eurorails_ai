@@ -3,11 +3,13 @@
  *   - POST /api/tracks/build         (caller's turn; body { gameId, path } or { gameId, segments })
  *   - POST /api/tracks/undo-segment  (caller's turn; body { gameId })
  *   - PlayerService.buildTrackForPlayer (bots) through the same validation
+ *   - a bot's crossgrade turn (#378), executed through TurnExecutor
  *
  * Mileposts used (row,col), all on the real map:
  * - Berlin mileposts (24,51), (23,51), (23,52); clear (24,50), (23,50), (25,50)
  *   next to (24,51); (23,52)->(23,53) crosses a river.
  * - Milano milepost (41,42) next to alpine (40,43) and mountain (41,43).
+ * - Alpine run from (41,43): (40,43), (39,42), (39,41), (39,40), 5M each.
  * - Portsmouth–Le Havre ferry (4M): ports (21,28) and (25,29). London milepost
  *   (20,30) -> clear (20,29) -> port (21,28); far side (25,29), (25,30), (26,30).
  *
@@ -27,7 +29,17 @@ import { PlayerService } from '../services/playerService';
 import { TrackService } from '../services/trackService';
 import { MAX_BUILD_SECTIONS, TrackBuildError, TrackBuildErrorCode } from '../services/trackBuild';
 import { getWaterCrossingExtraCost } from '../../shared/config/waterCrossings';
-import { TerrainType, TrackSegment, TrainType } from '../../shared/types/GameTypes';
+import { capture } from '../services/ai/WorldSnapshotService';
+import { injectTrainPurchase } from '../services/ai/trainPurchaseInjection';
+import { TurnExecutor } from '../services/ai/TurnExecutor';
+import {
+  AIActionType,
+  GameContext,
+  TerrainType,
+  TrackSegment,
+  TrainType,
+  TurnPlan,
+} from '../../shared/types/GameTypes';
 import { withOneFreeConnection } from './utils/pool';
 
 async function runQuery<T>(queryFn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -747,6 +759,77 @@ describe('Server-validated track building (#308)', () => {
       } finally {
         trackRead.mockRestore();
       }
+    });
+  });
+
+  describe('bot crossgrade turn (#378)', () => {
+    const alpineRun = [p(41, 43), p(40, 43), p(39, 42), p(39, 41), p(39, 40)];
+
+    /** Puts the bot's Fast Freight at Milano, with track out to (41,43), on its turn. */
+    async function startBotTurn(): Promise<void> {
+      await createGame({ currentPlayerIndex: 1 });
+      await db.query(
+        'UPDATE players SET is_bot = true, train_type = $1, position_row = 41, position_col = 42 WHERE id = $2',
+        [TrainType.FastFreight, secondPlayerId],
+      );
+      await storeTrack(secondPlayerId, [seg(p(41, 42), p(41, 43), 2)]);
+    }
+
+    /** A move to (41,43), then 20M of alpine track from there. */
+    function plannedTurn(): TurnPlan {
+      const segments = alpineRun.slice(1).map((to: Coord, i: number): TrackSegment => {
+        const section = seg(alpineRun[i], to, 5);
+        return { ...section, to: { ...section.to, terrain: TerrainType.Alpine } };
+      });
+      return {
+        type: 'MultiAction',
+        steps: [
+          { type: AIActionType.MoveTrain, path: [p(41, 42), p(41, 43)], fees: new Set<string>(), totalFee: 0 },
+          { type: AIActionType.BuildTrack, segments },
+        ],
+      };
+    }
+
+    it('moves, crossgrades and builds 15M, and the server accepts every step', async () => {
+      await startBotTurn();
+      const snapshot = await capture(gameId, secondPlayerId);
+      const plan = injectTrainPurchase(
+        plannedTurn(),
+        { type: AIActionType.UpgradeTrain, targetTrain: TrainType.HeavyFreight, cost: 5 },
+        { turnBuildCost: 0 } as GameContext,
+        snapshot,
+      );
+
+      const result = await TurnExecutor.executePlan(plan, snapshot);
+
+      expect(result).toMatchObject({ success: true, cost: 20, segmentsBuilt: 3, remainingMoney: 30 });
+      const player = await db.query(
+        'SELECT train_type, money, position_row, position_col FROM players WHERE id = $1',
+        [secondPlayerId],
+      );
+      expect(player.rows[0]).toMatchObject({
+        train_type: TrainType.HeavyFreight, money: 30, position_row: 41, position_col: 43,
+      });
+      expect(edgesOf((await trackRow(secondPlayerId))!.segments)).toEqual([
+        '41,42->41,43', '41,43->40,43', '40,43->39,42', '39,42->39,41',
+      ]);
+      const kinds = (await turnActions(secondPlayerId)).map((action: { kind: string }): string => action.kind);
+      expect(kinds).toEqual(['move', 'purchase', 'build', 'build', 'build']);
+    });
+
+    it('would be refused by the server without the trim', async () => {
+      await startBotTurn();
+      const snapshot = await capture(gameId, secondPlayerId);
+      const [move, track] = (plannedTurn() as { steps: TurnPlan[] }).steps;
+      const untrimmed: TurnPlan = {
+        type: 'MultiAction',
+        steps: [move, { type: AIActionType.UpgradeTrain, targetTrain: TrainType.HeavyFreight, cost: 5 }, track],
+      };
+
+      const result = await TurnExecutor.executePlan(untrimmed, snapshot);
+
+      expect(result).toMatchObject({ success: false, action: AIActionType.BuildTrack, failedStepIndex: 2 });
+      expect(await moneyOf(secondPlayerId)).toBe(45);
     });
   });
 });
