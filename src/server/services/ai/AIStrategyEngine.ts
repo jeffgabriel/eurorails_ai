@@ -50,6 +50,7 @@ import { RouteValidator } from './RouteValidator';
 import { getMemory, updateMemory } from './BotMemory';
 import { initTurnLog, logPhase, flushTurnLog, LLMPhaseFields } from './DecisionLogger';
 import { TurnValidator } from './TurnValidator';
+import { injectTrainPurchase } from './trainPurchaseInjection';
 import { TripPlanner, TripPlanResult } from './TripPlanner';
 import { InitialBuildPlanner } from './InitialBuildPlanner';
 import { RouteEnrichmentAdvisor } from './RouteEnrichmentAdvisor';
@@ -491,15 +492,8 @@ export class AIStrategyEngine {
       // the delivery count guard in the upgrade-before-drop path. Gate 2 used stale
       // memory.deliveryCount and silently blocked valid upgrades after the LLM decided to upgrade.
       if (stage3.pendingUpgradeAction) {
-        const existingSteps = decision.plan.type === 'MultiAction' ? decision.plan.steps : [decision.plan];
-        const buildStepsDropped = existingSteps.filter(s => s.type === AIActionType.BuildTrack).length;
-        const stepsWithoutBuild = existingSteps.filter(s => s.type !== AIActionType.BuildTrack);
-        // A purchase comes after the turn's movement: the server refuses a move once
-        // a train has been bought this turn (PlayerService.moveTrainForUser).
-        const newSteps = [...stepsWithoutBuild, stage3.pendingUpgradeAction];
-        decision.plan = newSteps.length === 1
-          ? newSteps[0]
-          : { type: 'MultiAction' as const, steps: newSteps };
+        // An upgrade replaces the turn's track; a crossgrade keeps up to 15M of it (#378).
+        decision.plan = injectTrainPurchase(decision.plan, stage3.pendingUpgradeAction, context, snapshot);
       }
 
       // ── Stage 3b: Validate composed plan against hard gates ──
