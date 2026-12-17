@@ -102,6 +102,9 @@
     "i18next": "^27.2.10",
     "engine.io-client": {
       "ws": "^8.23.1"
+    },
+    "css-select": {
+      "css-what": "^8.1.0"
     }
   },
   "devDependencies": {
