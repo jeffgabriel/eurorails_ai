@@ -92,10 +92,34 @@ export interface DropConfirmLayout {
   panelHeight: number;
   /** Uniform scale for the whole dialog; 1 unless the panel cannot fit. */
   scale: number;
+  /** Hit area of the close button. */
+  closeButton: LoadDialogRect;
   /** Centre point of the question and its wrap width. */
   message: { x: number; y: number; wrapWidth: number };
   cancelButton: LoadDialogRect;
   confirmButton: LoadDialogRect;
+}
+
+/** Space the viewport offers a panel, and the panel width to use in it. */
+function fitPanelWidth(
+  viewportWidth: number,
+  viewportHeight: number,
+  maxWidth: number,
+): { availableWidth: number; availableHeight: number; panelWidth: number } {
+  const availableWidth = Math.max(1, viewportWidth - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
+  const availableHeight = Math.max(1, viewportHeight - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
+  const panelWidth = Math.max(MIN_PANEL_WIDTH, Math.min(maxWidth, availableWidth));
+  return { availableWidth, availableHeight, panelWidth };
+}
+
+/** Hit area of the close button in a panel's top right corner. */
+function closeButtonRect(panelWidth: number, panelHeight: number): LoadDialogRect {
+  return {
+    x: panelWidth / 2 - CLOSE_INSET - CLOSE_HIT_SIZE,
+    y: -panelHeight / 2 + CLOSE_INSET,
+    width: CLOSE_HIT_SIZE,
+    height: CLOSE_HIT_SIZE,
+  };
 }
 
 function buildWideSections(
@@ -193,10 +217,8 @@ export function computeLoadDialogLayout(
   viewportHeight: number,
   rowCounts: LoadDialogRowCounts,
 ): LoadDialogLayout {
-  const availableWidth = Math.max(1, viewportWidth - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
-  const availableHeight = Math.max(1, viewportHeight - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
-
-  const panelWidth = Math.max(MIN_PANEL_WIDTH, Math.min(LOAD_DIALOG_MAX_WIDTH, availableWidth));
+  const { availableWidth, availableHeight, panelWidth } =
+    fitPanelWidth(viewportWidth, viewportHeight, LOAD_DIALOG_MAX_WIDTH);
   const mode: LoadDialogLayoutMode = panelWidth >= LOAD_DIALOG_WIDE_MIN_WIDTH ? 'wide' : 'narrow';
 
   const built = mode === 'wide'
@@ -228,12 +250,7 @@ export function computeLoadDialogLayout(
       // Centred title, so keep it clear of the close button on both sides.
       maxWidth: panelWidth - 2 * (CLOSE_INSET + CLOSE_HIT_SIZE + CLOSE_INSET),
     },
-    closeButton: {
-      x: panelWidth / 2 - CLOSE_INSET - CLOSE_HIT_SIZE,
-      y: top + CLOSE_INSET,
-      width: CLOSE_HIT_SIZE,
-      height: CLOSE_HIT_SIZE,
-    },
+    closeButton: closeButtonRect(panelWidth, panelHeight),
     sections: { pickup, deliver, drop },
     error: {
       x: 0,
@@ -245,14 +262,13 @@ export function computeLoadDialogLayout(
 
 /** Lay out the drop confirmation for a viewport. */
 export function computeDropConfirmLayout(viewportWidth: number, viewportHeight: number): DropConfirmLayout {
-  const availableWidth = Math.max(1, viewportWidth - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
-  const availableHeight = Math.max(1, viewportHeight - 2 * LOAD_DIALOG_VIEWPORT_MARGIN);
-
-  const panelWidth = Math.max(MIN_PANEL_WIDTH, Math.min(CONFIRM_MAX_WIDTH, availableWidth));
-  const panelHeight = PADDING + CONFIRM_MESSAGE_HEIGHT + PADDING + LOAD_DIALOG_TOUCH_BUTTON_HEIGHT + PADDING;
+  const { availableWidth, availableHeight, panelWidth } =
+    fitPanelWidth(viewportWidth, viewportHeight, CONFIRM_MAX_WIDTH);
+  const closeRowHeight = CLOSE_INSET + CLOSE_HIT_SIZE;
+  const panelHeight = closeRowHeight + CONFIRM_MESSAGE_HEIGHT + PADDING + LOAD_DIALOG_TOUCH_BUTTON_HEIGHT + PADDING;
   const innerWidth = panelWidth - 2 * PADDING;
   const left = -panelWidth / 2 + PADDING;
-  const top = -panelHeight / 2 + PADDING;
+  const top = -panelHeight / 2 + closeRowHeight;
   const button = {
     y: top + CONFIRM_MESSAGE_HEIGHT + PADDING,
     width: (innerWidth - NARROW_BUTTON_GAP) / 2,
@@ -263,6 +279,7 @@ export function computeDropConfirmLayout(viewportWidth: number, viewportHeight: 
     panelWidth,
     panelHeight,
     scale: Math.min(1, availableWidth / panelWidth, availableHeight / panelHeight),
+    closeButton: closeButtonRect(panelWidth, panelHeight),
     message: { x: 0, y: top + CONFIRM_MESSAGE_HEIGHT / 2, wrapWidth: innerWidth },
     cancelButton: { ...button, x: left },
     confirmButton: { ...button, x: left + button.width + NARROW_BUTTON_GAP },

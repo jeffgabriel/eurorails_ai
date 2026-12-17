@@ -30,6 +30,12 @@ interface LoadDialogConfig {
     turnActionManager?: TurnActionManager | null;
 }
 
+/** A drop waiting for the player's go-ahead, and the loads it sends back to the tray. */
+interface PendingDrop {
+    loadType: LoadType;
+    replaced: LoadType[];
+}
+
 export class LoadDialogScene extends Scene {
     private city!: CityData;
     private player!: Player;
@@ -50,7 +56,7 @@ export class LoadDialogScene extends Scene {
     /** Bumped on every rebuild so a stale async rebuild can tell it was superseded. */
     private rebuildToken = 0;
     /** Set while asking whether a drop may send the city's current load back to the tray. */
-    private pendingDrop: { loadType: LoadType; replaced: LoadType[] } | null = null;
+    private pendingDrop: PendingDrop | null = null;
 
     constructor() {
         super({ key: 'LoadDialogScene' });
@@ -184,10 +190,7 @@ export class LoadDialogScene extends Scene {
             });
             this.layout = layout;
 
-            this.dialogContainer.removeAll(true);
-            this.errorText = null;
-            this.dialogContainer.setPosition(this.scale.width / 2, this.scale.height / 2);
-            this.dialogContainer.setScale(layout.scale);
+            this.resetDialogContainer(layout.scale);
 
             const dialogBg = this.add.rectangle(
                 0, 0, layout.panelWidth, layout.panelHeight, 0x222222, 1.0
@@ -243,14 +246,19 @@ export class LoadDialogScene extends Scene {
         }
     }
 
-    /** Replace the dialog's contents with the question whether to go ahead with a drop. */
-    private showDropConfirmation(drop: { loadType: LoadType; replaced: LoadType[] }): void {
-        const layout = computeDropConfirmLayout(this.scale.width, this.scale.height);
-
+    /** Empty the dialog and centre it in the viewport, ready to be drawn again. */
+    private resetDialogContainer(scale: number): void {
         this.dialogContainer.removeAll(true);
         this.errorText = null;
         this.dialogContainer.setPosition(this.scale.width / 2, this.scale.height / 2);
-        this.dialogContainer.setScale(layout.scale);
+        this.dialogContainer.setScale(scale);
+    }
+
+    /** Replace the dialog's contents with the question whether to go ahead with a drop. */
+    private showDropConfirmation(drop: PendingDrop): void {
+        const layout = computeDropConfirmLayout(this.scale.width, this.scale.height);
+
+        this.resetDialogContainer(layout.scale);
 
         const background = this.add.rectangle(
             0, 0, layout.panelWidth, layout.panelHeight, 0x222222, 1.0
@@ -270,6 +278,7 @@ export class LoadDialogScene extends Scene {
         this.dialogContainer.add([
             background,
             message,
+            this.createCloseButton(layout.closeButton),
             this.createButton(layout.cancelButton, "Cancel", () => {
                 this.pendingDrop = null;
                 void this.rebuildDialog();

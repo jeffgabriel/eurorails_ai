@@ -362,6 +362,20 @@ describe('LoadDialogScene', () => {
             expect(texts.slice(textsBefore).map((entry) => entry.label)).toContain('Drop Loads:');
         });
 
+        it('closes without dropping when the close button is pressed', () => {
+            const closeText = texts.filter((entry) => entry.label === '×').pop() as RecordedCall & { order: number };
+            // The touch area is drawn just before the visible button and its ×.
+            const hitArea = rectangles.find((entry) =>
+                (entry as RecordedCall & { order: number }).order === closeText.order - 2)!;
+            const question = texts.find((entry) => entry.label === WARNING) as RecordedCall & { order: number };
+            expect(closeText.order).toBeGreaterThan(question.order);
+
+            hitArea.object.on.mock.calls.find(([event]) => event === 'pointerdown')![1]();
+
+            expect(onClose).toHaveBeenCalledTimes(1);
+            expect(playerStateService.dropLoad).not.toHaveBeenCalled();
+        });
+
         it('keeps asking when the viewport is resized', async () => {
             const textsBefore = texts.length;
 
