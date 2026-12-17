@@ -703,6 +703,88 @@ describe('PlayerService Integration Tests', () => {
                 PlayerService.discardHandForUser(gameId, userId1)
             ).rejects.toThrow('Cannot discard hand after performing actions this turn');
         });
+
+        describe('during the initial building turns (#357)', () => {
+            let userIds: string[];
+            let playerIds: string[];
+
+            /** Three players in round 1, seated P1, P2, P3, with P1 to build. */
+            beforeEach(async () => {
+                userIds = [uuidv4(), uuidv4(), uuidv4()];
+                playerIds = [uuidv4(), uuidv4(), uuidv4()];
+                const colors = ['#111111', '#222222', '#333333'];
+                for (let i = 0; i < playerIds.length; i++) {
+                    await createTestPlayer(gameId, { id: playerIds[i], userId: userIds[i], name: `P${i + 1}`, color: colors[i] });
+                }
+                await db.query(
+                    `UPDATE games
+                     SET status = 'initialBuild', initial_build_round = 1,
+                         initial_build_order = $1, current_player_index = 0
+                     WHERE id = $2`,
+                    [JSON.stringify(playerIds), gameId]
+                );
+            });
+
+            async function readPhase(): Promise<{ status: string; round: number; index: number }> {
+                const row = await db.query(
+                    'SELECT status, initial_build_round, current_player_index FROM games WHERE id = $1',
+                    [gameId]
+                );
+                return {
+                    status: row.rows[0].status,
+                    round: Number(row.rows[0].initial_build_round),
+                    index: Number(row.rows[0].current_player_index),
+                };
+            }
+
+            it('should pass the building turn to the next player in round 1', async () => {
+                const result = await PlayerService.discardHandForUser(gameId, userIds[0]);
+
+                expect(result).toMatchObject({ currentPlayerIndex: 1, nextPlayerId: playerIds[1], nextPlayerName: 'P2' });
+                expect(await readPhase()).toEqual({ status: 'initialBuild', round: 1, index: 1 });
+            });
+
+            it('should start round 2 with the same player when the last player of round 1 discards', async () => {
+                await PlayerService.endTurnForUser(gameId, userIds[0]);
+                await PlayerService.endTurnForUser(gameId, userIds[1]);
+
+                const result = await PlayerService.discardHandForUser(gameId, userIds[2]);
+
+                expect(result).toMatchObject({ currentPlayerIndex: 2, nextPlayerId: playerIds[2] });
+                expect(await readPhase()).toEqual({ status: 'initialBuild', round: 2, index: 2 });
+            });
+
+            it('should keep the reverse order in round 2 and start the game after it', async () => {
+                for (const userId of userIds) {
+                    await PlayerService.endTurnForUser(gameId, userId);
+                }
+                expect(await readPhase()).toEqual({ status: 'initialBuild', round: 2, index: 2 });
+
+                await PlayerService.discardHandForUser(gameId, userIds[2]);
+                expect(await readPhase()).toEqual({ status: 'initialBuild', round: 2, index: 1 });
+
+                await PlayerService.endTurnForUser(gameId, userIds[1]);
+                const last = await PlayerService.discardHandForUser(gameId, userIds[0]);
+
+                // The last player of round 2 takes the first turn of the game.
+                expect(last).toMatchObject({ currentPlayerIndex: 0, nextPlayerId: playerIds[0] });
+                expect((await readPhase()).status).toBe('active');
+                expect((await readPhase()).index).toBe(0);
+            });
+
+            it('should replace the hand and count the turn once', async () => {
+                const read = async (): Promise<{ hand: number[]; current_turn_number: number }> =>
+                    (await db.query('SELECT hand, current_turn_number FROM players WHERE id = $1', [playerIds[0]])).rows[0];
+                const before = await read();
+
+                await PlayerService.discardHandForUser(gameId, userIds[0]);
+
+                const after = await read();
+                expect(after.hand).toHaveLength(3);
+                expect(after.hand).not.toEqual(before.hand);
+                expect(after.current_turn_number).toBe(before.current_turn_number + 1);
+            });
+        });
     });
 
     describe('Movement state persistence', () => {

@@ -2380,7 +2380,8 @@ export class PlayerService {
    * - Discard all currently dealt hand cards into the deck discard pile
    * - Draw 3 replacement cards and persist to players.hand
    * - Increment players.current_turn_number for the discarding player
-   * - Advance games.current_player_index to the next player
+   * - Advance the turn: through `InitialBuildService` during `initialBuild` (the
+   *   discard uses up that building turn), or to the next player while `active`
    *
    * Notes:
    * - Deck operations are in-memory; on DB failure we do best-effort compensation
@@ -2449,31 +2450,44 @@ export class PlayerService {
       // Increment per-player turn count at END of the active player's turn.
       await PlayerService.incrementTurnNumber(client, gameId, playerId);
 
-      // Advance the game turn.
-      const countResult = await client.query(
-        "SELECT COUNT(*)::int as count FROM players WHERE game_id = $1",
-        [gameId]
-      );
-      const playerCount = Number(countResult.rows[0]?.count ?? 0);
-      if (!Number.isFinite(playerCount) || playerCount <= 0) {
-        throw new Error("Game has no players");
-      }
-      let nextIndex = (currentPlayerIndex + 1) % playerCount;
+      // A discard ends the turn like any other (issues #320 and #357). Nothing
+      // is announced until after COMMIT.
+      let nextIndex: number;
+      let announceTurnChange: () => Promise<void>;
+      if (gameStatus === "initialBuild") {
+        // The building turns have their own order, and end by starting the game.
+        announceTurnChange = await InitialBuildService.advanceTurnWithClient(
+          client,
+          gameId,
+          currentPlayerIndex,
+        );
+        const indexRow = await client.query(
+          "SELECT current_player_index FROM games WHERE id = $1",
+          [gameId]
+        );
+        nextIndex = Number(indexRow.rows[0]?.current_player_index ?? 0);
+      } else {
+        const countResult = await client.query(
+          "SELECT COUNT(*)::int as count FROM players WHERE game_id = $1",
+          [gameId]
+        );
+        const playerCount = Number(countResult.rows[0]?.count ?? 0);
+        if (!Number.isFinite(playerCount) || playerCount <= 0) {
+          throw new Error("Game has no players");
+        }
+        nextIndex = (currentPlayerIndex + 1) % playerCount;
 
-      await client.query(
-        `UPDATE games
-         SET current_player_index = $1, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $2`,
-        [nextIndex, gameId]
-      );
+        await client.query(
+          `UPDATE games
+           SET current_player_index = $1, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $2`,
+          [nextIndex, gameId]
+        );
 
-      // While the game is active, a discard ends the turn like any other:
-      // effects whose time is up expire, and a Derailment lost turn is consumed
-      // (issue #320, D14). `turnNumber` is the turn just finished (read before
-      // the increment above). Nothing is announced until after COMMIT.
-      let turnAdvance: TurnAdvance | null = null;
-      if (gameStatus === "active") {
-        turnAdvance = await PlayerService.resolveTurnAdvance(
+        // Effects whose time is up expire, and a Derailment lost turn is
+        // consumed. `turnNumber` is the turn just finished (read before the
+        // increment above).
+        const turnAdvance = await PlayerService.resolveTurnAdvance(
           gameId,
           nextIndex,
           client,
@@ -2481,6 +2495,7 @@ export class PlayerService {
           turnNumber,
         );
         nextIndex = turnAdvance.resolvedIndex;
+        announceTurnChange = (): Promise<void> => PlayerService.emitTurnAdvance(gameId, turnAdvance);
       }
 
       // Resolve next player identity for response + socket events.
@@ -2502,10 +2517,7 @@ export class PlayerService {
       // Emit socket events AFTER commit.
       try {
         const { emitStatePatch } = await import("./socketService");
-        await PlayerService.emitTurnAdvance(
-          gameId,
-          turnAdvance ?? { resolvedIndex: nextIndex, resolvedPlayerId: nextPlayerId, expiredCardIds: [] },
-        );
+        await announceTurnChange();
         await emitStatePatch(gameId, { currentPlayerIndex: nextIndex } as any);
       } catch {
         // Socket is best-effort; clients will fall back to polling.
