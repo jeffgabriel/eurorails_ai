@@ -119,6 +119,16 @@ describe('LoadsReferencePanel touch area', () => {
     expect(hitsCellAt(cell, 80, panel.root.y + panel.panelHeight + 20)).toBe(false);
   });
 
+  it('should ignore touches on cells clipped at the right edge of the content mask', () => {
+    toggle();
+    const [maskX, , maskWidth] = panel.contentMaskGraphics.fillRect.mock.lastCall;
+    const maskRight = maskX + maskWidth;
+    const y = panel.root.y + 200;
+
+    expect(hitsCellAt(cell, maskRight - 1, y)).toBe(true);
+    expect(hitsCellAt(cell, maskRight + 1, y)).toBe(false);
+  });
+
   it('should ignore touches on cells once the panel is closed again', () => {
     toggle();
     toggle();

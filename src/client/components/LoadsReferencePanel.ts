@@ -67,6 +67,8 @@ export class LoadsReferencePanel {
   // Mask to clip grid content to panel bounds
   private contentMaskGraphics: Phaser.GameObjects.Graphics | null = null;
   private contentMask: Phaser.Display.Masks.GeometryMask | null = null;
+  // The area the mask leaves visible, in world coordinates
+  private contentMaskBounds: Phaser.Geom.Rectangle | null = null;
 
   // Scrollbar state
   private scrollOffset: number = 0;
@@ -474,6 +476,7 @@ export class LoadsReferencePanel {
       const maskY = this.root.y + contentTop;
       this.contentMaskGraphics.fillStyle(0xffffff);
       this.contentMaskGraphics.fillRect(maskX, maskY, contentWidth, contentHeight);
+      this.contentMaskBounds = new Phaser.Geom.Rectangle(maskX, maskY, contentWidth, contentHeight);
     }
 
     // Hide all content containers and scrollbar first
@@ -854,13 +857,16 @@ export class LoadsReferencePanel {
         y: number,
         target: Phaser.GameObjects.Container,
       ): boolean => {
+        if (!this.isOpen || !this.contentMaskBounds) return false;
         if (!Phaser.Geom.Rectangle.Contains(area, x, y)) return false;
-        // x/y are relative to the cell's top-left; cells are center-origin.
+        // Phaser adds the display origin before calling this, so x/y are relative to
+        // the cell's top-left, while the cell's own position is its center.
         const world = target.getWorldTransformMatrix();
-        return this.isPointerOverContent({
-          x: world.tx + x - width / 2,
-          y: world.ty + y - height / 2,
-        });
+        return Phaser.Geom.Rectangle.Contains(
+          this.contentMaskBounds,
+          world.tx + x - width / 2,
+          world.ty + y - height / 2,
+        );
       },
       useHandCursor: true,
     });
@@ -1402,6 +1408,7 @@ export class LoadsReferencePanel {
       this.contentMaskGraphics = null;
     }
     this.contentMask = null;
+    this.contentMaskBounds = null;
 
     if (this.root) {
       this.root.destroy(true);
@@ -1470,7 +1477,7 @@ export class LoadsReferencePanel {
   /**
    * Check if pointer is over the content area
    */
-  private isPointerOverContent(pointer: { x: number; y: number }): boolean {
+  private isPointerOverContent(pointer: Phaser.Input.Pointer): boolean {
     if (!this.isOpen) return false;
 
     const activePage = this.pages[this.activePageIndex];
