@@ -70,6 +70,8 @@ export interface TurnGuardPlayerRow {
   position_col: number | null;
   position_x: number | null;
   position_y: number | null;
+  /** The turn in which the train was put on the board, while that is known. */
+  trainPlacedTurn: number | null;
 }
 
 export interface TurnGuardOptions {
@@ -137,7 +139,8 @@ async function lockPlayerForTurn(
   const playerResult = await client.query(
     `SELECT id, money, debt_owed as "debtOwed", hand, loads,
             current_turn_number as "turnNumber", train_type as "trainType",
-            position_row, position_col, position_x, position_y
+            position_row, position_col, position_x, position_y,
+            train_placed_turn as "trainPlacedTurn"
      FROM players
      WHERE game_id = $1 AND ${idColumn} = $2 AND is_deleted = false
      LIMIT 1

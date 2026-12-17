@@ -126,6 +126,11 @@ export interface TrainState {
      * Used after undo operations to maintain directional context.
      */
     lastTraversedEdge?: TrackSegment;
+    /**
+     * True while the player may still pick another starting city: the train was
+     * placed this turn and has not moved or handled a load. Set by the server.
+     */
+    canChangeStartingCity?: boolean;
 }
 
 export type GameStatus = 'setup' | 'initialBuild' | 'active' | 'completed' | 'abandoned';

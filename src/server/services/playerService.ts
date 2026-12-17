@@ -27,7 +27,13 @@ import {
   isPickupDeliveryBlocked,
 } from "./restrictionPredicates";
 import { cleanupGameState } from "./gameCleanupService";
-import { resolveTrainPlacement, TrainPlacement, TrainPlacementError, TrainPlacementErrorCode } from "./trainPlacement";
+import {
+  canChangeStartingCity,
+  resolveTrainPlacement,
+  TrainPlacement,
+  TrainPlacementError,
+  TrainPlacementErrorCode,
+} from "./trainPlacement";
 import {
   lockPlayerForPlayerTurn,
   lockPlayerForUserTurn,
@@ -560,16 +566,17 @@ export class PlayerService {
    * Put the calling user's train on the board at a city (issue #311).
    *
    * Server-authoritative: the turn guard picks the player from the session and
-   * confirms it is their turn. The train must not be on the board yet, and the
-   * target must be a city milepost (`resolveTrainPlacement`). Only the row and
-   * col of `to` are used; the pixel position comes from the map. Nothing else
-   * about the player changes.
+   * confirms it is their turn. The target must be a city milepost
+   * (`resolveTrainPlacement`). Only the row and col of `to` are used; the pixel
+   * position comes from the map. Nothing else about the player changes.
    *
-   * Once placed, a train moves only through `moveTrainForUser`.
+   * A placed train may be placed again only while `canChangeStartingCity` holds:
+   * in the same turn, before it has moved or handled a load. After that it moves
+   * only through `moveTrainForUser`.
    *
    * @throws TurnGuardError when the user may not act right now.
-   * @throws TrainPlacementError when the target is not a city or the train is
-   *   already placed.
+   * @throws TrainPlacementError when the target is not a city or the starting
+   *   city can no longer be changed.
    */
   static async placeTrainForUser(
     gameId: string,
@@ -584,16 +591,32 @@ export class PlayerService {
         allowedStatuses: ["active", "initialBuild"],
       });
       if (player.position_row !== null || player.position_col !== null) {
-        throw new TrainPlacementError(
-          TrainPlacementErrorCode.AlreadyPlaced,
-          "Your train is already on the board",
+        const actionsResult = await client.query(
+          `SELECT actions FROM turn_actions
+           WHERE player_id = $1 AND game_id = $2 AND turn_number = $3`,
+          [player.id, gameId, player.turnNumber ?? 1],
         );
+        const mayChange = canChangeStartingCity({
+          placedTurn: player.trainPlacedTurn,
+          turnNumber: player.turnNumber,
+          turnActions: actionsResult.rows[0]?.actions,
+        });
+        if (!mayChange) {
+          throw new TrainPlacementError(
+            TrainPlacementErrorCode.AlreadyPlaced,
+            "Your starting city can no longer be changed",
+          );
+        }
       }
       await client.query(
         `UPDATE players
-         SET position_x = $1, position_y = $2, position_row = $3, position_col = $4
-         WHERE game_id = $5 AND id = $6`,
-        [Math.round(position.x), Math.round(position.y), position.row, position.col, gameId, player.id],
+         SET position_x = $1, position_y = $2, position_row = $3, position_col = $4,
+             train_placed_turn = $5
+         WHERE game_id = $6 AND id = $7`,
+        [
+          Math.round(position.x), Math.round(position.y), position.row, position.col,
+          player.turnNumber ?? 1, gameId, player.id,
+        ],
       );
       await client.query("COMMIT");
       return { playerId: player.id, position };
@@ -628,6 +651,7 @@ export class PlayerService {
                     position_row,
                     position_col,
                     current_turn_number as "turnNumber",
+                    train_placed_turn as "trainPlacedTurn",
                     mh.movement_path as "movementHistory",
                     pmh.movement_path as "previousTurnMovement",
                     ta.actions as "turnActions",
@@ -777,6 +801,11 @@ export class PlayerService {
             loads: row.loads || [],
             paidOpponentIds: paidOpponentIds, // Track which opponents have been paid for track usage this turn
             lastTraversedEdge,
+            canChangeStartingCity: position !== null && canChangeStartingCity({
+              placedTurn: row.trainPlacedTurn ?? null,
+              turnNumber: row.turnNumber,
+              turnActions,
+            }),
           },
           hand: handCards,
           cameraState: row.camera_state || undefined,  // Per-player camera state

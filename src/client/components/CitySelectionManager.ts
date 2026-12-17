@@ -1,6 +1,7 @@
 import "phaser";
 import { FullGameState, TerrainType } from "../../shared/types/GameTypes";
 import { MapRenderer } from "./MapRenderer";
+import { canPickStartingCity } from "../utils/startingCity";
 import SimpleDropDownList from "phaser3-rex-plugins/templates/ui/simpledropdownlist/SimpleDropDownList";
 export class CitySelectionManager extends SimpleDropDownList {
   public scene: Phaser.Scene;
@@ -88,16 +89,23 @@ export class CitySelectionManager extends SimpleDropDownList {
       return;
     }
     this.onCitySelected = onCitySelected;
-    this.on("button.click", (_dropDownList: any, _listPanel: any, selectedOption: any) => {
+    this.on("button.click", async (_dropDownList: any, _listPanel: any, selectedOption: any): Promise<void> => {
       const selectedCity = selectedOption.value;
-      this.onCitySelected(
-        playerId,
-        selectedCity.x,
-        selectedCity.y,
-        selectedCity.row,
-        selectedCity.col
-      );
       this.setText(selectedOption.text);
+      try {
+        await this.onCitySelected(
+          playerId,
+          selectedCity.x,
+          selectedCity.y,
+          selectedCity.row,
+          selectedCity.col
+        );
+      } catch (error) {
+        console.error("Failed to place the train:", error);
+      }
+      // The server may have refused; show where the train really is. The panel
+      // can have been rebuilt meanwhile, which destroys this list.
+      if (this.scene) this.setText(this.currentCityLabel());
     });
   }
 
@@ -109,8 +117,20 @@ export class CitySelectionManager extends SimpleDropDownList {
 
   public init(): void {
     this.createOptions();
-    this.resetDisplayContent("Select Starting City...");
+    this.resetDisplayContent(this.currentCityLabel());
     super.layout();
+  }
+
+  /** The city the current player's train was placed at, or a prompt to pick one. */
+  private currentCityLabel(): string {
+    const position =
+      this.gameState.players[this.gameState.currentPlayerIndex]?.trainState?.position;
+    const city = position
+      ? this.mapRenderer.gridPoints
+          .flat()
+          .find((point) => point?.row === position.row && point?.col === position.col)?.city
+      : undefined;
+    return city?.name ?? "Select Starting City...";
   }
 
   private createOptions(): void {
@@ -167,11 +187,6 @@ export class CitySelectionManager extends SimpleDropDownList {
       return false;
     }
 
-    // Check if player already has a position
-    if (player.trainState && player.trainState.position) {
-      return false;
-    }
-
-    return true;
+    return canPickStartingCity(player);
   }
 }
