@@ -4,7 +4,7 @@
  *   - POST /api/players/update       (gone)
  *
  * Mileposts used (row,col), on the real map: Berlin center (24,52) and outer
- * milepost (24,51); clear (24,50) next to Berlin.
+ * milepost (24,51); Milano milepost (41,42); clear (24,50) next to Berlin.
  *
  * Cleanup: each test creates its own game. `afterEach` deletes that game's
  * players and the game; `afterAll` deletes the users created in `beforeAll`.
@@ -17,6 +17,7 @@ import type { PoolClient } from 'pg';
 import app from '../app';
 import { db } from '../db';
 import { gridToPixel } from '../services/MapTopology';
+import { PlayerService } from '../services/playerService';
 
 async function runQuery<T>(queryFn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await db.connect();
@@ -37,6 +38,7 @@ function tokenFor(userId: string): string {
 type Coord = { row: number; col: number };
 const BERLIN_CENTER: Coord = { row: 24, col: 52 };
 const BERLIN_OUTER: Coord = { row: 24, col: 51 };
+const MILANO: Coord = { row: 41, col: 42 };
 const CLEAR: Coord = { row: 24, col: 50 };
 
 describe('Validated train placement (#311)', () => {
@@ -113,6 +115,7 @@ describe('Validated train placement (#311)', () => {
 
   afterEach(async () => {
     await runQuery(async (client) => {
+      await client.query('DELETE FROM turn_actions WHERE game_id = ANY($1)', [gameIds]);
       await client.query('DELETE FROM players WHERE game_id = ANY($1)', [gameIds]);
       await client.query('DELETE FROM games WHERE id = ANY($1)', [gameIds]);
     });
@@ -158,7 +161,7 @@ describe('Validated train placement (#311)', () => {
       expect((await place(firstToken, BERLIN_CENTER)).status).toBe(200);
     });
 
-    it('returns 409 AlreadyPlaced once the train is on the board, and leaves it where it is', async () => {
+    it('returns 409 AlreadyPlaced for a train placed in an earlier turn, and leaves it where it is', async () => {
       await createGame({ firstPosition: BERLIN_OUTER });
 
       const res = await place(firstToken, BERLIN_CENTER);
@@ -168,11 +171,63 @@ describe('Validated train placement (#311)', () => {
       expect(await playerRow(firstPlayerId)).toMatchObject({ position_row: 24, position_col: 51 });
     });
 
-    it('cannot be used twice to jump the train to another city', async () => {
-      await createGame();
-      expect((await place(firstToken, BERLIN_CENTER)).status).toBe(200);
-      expect((await place(firstToken, BERLIN_OUTER)).status).toBe(409);
-      expect(await playerRow(firstPlayerId)).toMatchObject({ position_row: 24, position_col: 52 });
+    describe('changing the starting city', () => {
+      /** Logs something done in the current turn (turn 3 in these games). */
+      async function logAction(action: object): Promise<void> {
+        await db.query(
+          `INSERT INTO turn_actions (player_id, game_id, turn_number, actions) VALUES ($1, $2, 3, $3::jsonb)`,
+          [firstPlayerId, gameId, JSON.stringify([action])],
+        );
+      }
+
+      async function mayChange(): Promise<boolean | undefined> {
+        const players = await PlayerService.getPlayers(gameId, firstId);
+        return players.find(player => player.id === firstPlayerId)!.trainState.canChangeStartingCity;
+      }
+
+      it.each(['active', 'initialBuild'])('is allowed for the rest of the turn while %s', async (status: string) => {
+        await createGame({ status });
+        expect(await mayChange()).toBe(false);
+        expect((await place(firstToken, BERLIN_CENTER)).status).toBe(200);
+        expect(await mayChange()).toBe(true);
+
+        expect((await place(firstToken, MILANO)).status).toBe(200);
+        expect(await playerRow(firstPlayerId)).toMatchObject({ position_row: MILANO.row, position_col: MILANO.col });
+        expect((await place(firstToken, BERLIN_OUTER)).status).toBe(200);
+        expect(await playerRow(firstPlayerId)).toMatchObject({ position_row: 24, position_col: 51 });
+      });
+
+      it('is refused once the turn has ended', async () => {
+        await createGame();
+        await place(firstToken, BERLIN_CENTER);
+        await PlayerService.endTurnForUser(gameId, firstId);
+        await PlayerService.endTurnForUser(gameId, secondId);
+
+        expect(await mayChange()).toBe(false);
+        const res = await place(firstToken, MILANO);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('AlreadyPlaced');
+        expect(await playerRow(firstPlayerId)).toMatchObject({ position_row: 24, position_col: 52 });
+      });
+
+      it.each(['move', 'pickup', 'drop', 'deliver'])('is refused after a %s, so it cannot jump the train', async (kind: string) => {
+        await createGame();
+        await place(firstToken, BERLIN_CENTER);
+        await logAction({ kind });
+
+        expect(await mayChange()).toBe(false);
+        expect((await place(firstToken, MILANO)).status).toBe(409);
+        expect(await playerRow(firstPlayerId)).toMatchObject({ position_row: 24, position_col: 52 });
+      });
+
+      it.each(['build', 'purchase'])('is still allowed after a %s', async (kind: string) => {
+        await createGame();
+        await place(firstToken, BERLIN_CENTER);
+        await logAction({ kind });
+
+        expect(await mayChange()).toBe(true);
+        expect((await place(firstToken, MILANO)).status).toBe(200);
+      });
     });
 
     it('returns 400 NotACity for a milepost that is not a city', async () => {

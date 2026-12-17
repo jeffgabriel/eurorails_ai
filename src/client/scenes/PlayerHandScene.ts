@@ -21,6 +21,7 @@ import {
   isPanelWiderThanScreen,
   PANEL_SWIPE_THRESHOLD_PX,
 } from "../utils/panelScroll";
+import { canPickStartingCity } from "../utils/startingCity";
 
 /** One train the local player could buy, and whether they may buy it now. */
 interface TrainPurchaseOption {
@@ -77,6 +78,7 @@ export class PlayerHandScene extends Phaser.Scene {
   private demandCardMarkedLineByCardId: Map<number, number | null> = new Map();
   private demandMarksStorageKey: string | null = null;
   private citySelectionManager: CitySelectionManager | null = null;
+  private citySelectionShown: boolean = false;
   private background: Phaser.GameObjects.Rectangle | null = null;
   // Narrow screens (panel wider than the screen): controls are pinned to the right
   // edge and the rest of the panel scrolls horizontally with a swipe.
@@ -390,6 +392,7 @@ export class PlayerHandScene extends Phaser.Scene {
       this.lastCurrentPlayerIndex !== currentPlayerIndex ||
       this.lastIsLocalPlayerActive !== isLocalPlayerActive ||
       this.lastCanUndo !== canUndoNow ||
+      this.citySelectionShown !== this.shouldShowCitySelection() ||
       this.lastHandSignature !== handSignature ||
       this.lastLoadsSignature !== loadsSignature;
 
@@ -2123,18 +2126,21 @@ export class PlayerHandScene extends Phaser.Scene {
     });
   }
 
-  private createCitySelectionSection(parentSizer: any): void {
-    // Only create CitySelectionManager if player needs to select a city
+  /** The starting city list shows on the local player's turn while they may still pick. */
+  private shouldShowCitySelection(): boolean {
     const localPlayerId = this.gameStateService.getLocalPlayerId();
     const currentPlayer = this.gameStateService.getCurrentPlayer();
-    if (!currentPlayer) {
-      return;
-    }
-    const shouldShowCitySelection =
-      localPlayerId &&
-      currentPlayer.id === localPlayerId &&
-      !currentPlayer.trainState?.position;
-    if (shouldShowCitySelection) {
+    return (
+      !!localPlayerId &&
+      currentPlayer?.id === localPlayerId &&
+      canPickStartingCity(currentPlayer)
+    );
+  }
+
+  private createCitySelectionSection(parentSizer: any): void {
+    // Only create CitySelectionManager if player needs to select a city
+    this.citySelectionShown = this.shouldShowCitySelection();
+    if (this.citySelectionShown) {
       this.citySelectionManager = new CitySelectionManager(
         this,
         this.gameState,
