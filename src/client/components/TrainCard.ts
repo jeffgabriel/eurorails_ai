@@ -2,6 +2,21 @@ import "phaser";
 import { Player, TrainType, TRAIN_PROPERTIES } from "../../shared/types/GameTypes";
 import { LoadType } from "../../shared/types/LoadTypes";
 
+/** Scale applied to the full-size train card images. */
+const CARD_SCALE = 0.165;
+
+/**
+ * Centers of the load circles printed on each train card, in pixels of the
+ * unscaled image. Each card's artwork places them differently, so these must be
+ * re-measured if an image in public/assets is replaced.
+ */
+const LOAD_CIRCLE_CENTERS: Record<TrainType, { xs: number[]; y: number }> = {
+  [TrainType.Freight]: { xs: [311, 523], y: 1122 },
+  [TrainType.FastFreight]: { xs: [311, 523], y: 1106 },
+  [TrainType.HeavyFreight]: { xs: [311, 522, 734], y: 1117 },
+  [TrainType.Superfreight]: { xs: [262, 511, 760], y: 1088 },
+};
+
 export class TrainCard {
   private scene: Phaser.Scene;
   private container: any;
@@ -44,7 +59,7 @@ export class TrainCard {
     const trainType = player.trainType.toLowerCase().replace(/[\s_-]+/g, '');
     this.trainCard = scene.add.image(0, 0, `train_card_${trainType}`);
     this.trainCard.setOrigin(0, 0);
-    this.trainCard.setScale(0.165); // Scale down to 18% of original size
+    this.trainCard.setScale(CARD_SCALE);
 
     // ContainerLite's local (0,0) behaves like a center point; our card layout math
     // assumes (0,0) is top-left. Shift everything by (-w/2, -h/2) to reconcile.
@@ -66,20 +81,14 @@ export class TrainCard {
   }
 
   private createLoadSlots(capacity: number) {
-    // Scale down slot size to match card scale
-    const slotSize = 25; // Slightly smaller to match the circles
-    const padding = 11;  // Increased to match spacing between circles
-    
-    // Position slots to match the white circles on the card
-    // These values are relative to the scaled card size (18% of original)
-    const startX = 51;  // About 1/3 across the card width (top-left-based)
-    const startY = 185; // Lowered to match circle position in bottom portion (top-left-based)
+    const slotSize = 25; // Slightly smaller than the circles printed on the card
+    const { xs, y } = LOAD_CIRCLE_CENTERS[this.player.trainType];
     
     this.loadSlotLocalPositions = [];
     for (let i = 0; i < capacity; i++) {
       const local = {
-        x: this.cardOffsetX + startX + (slotSize + padding) * i,
-        y: this.cardOffsetY + startY,
+        x: this.cardOffsetX + xs[i] * CARD_SCALE,
+        y: this.cardOffsetY + y * CARD_SCALE,
       };
       this.loadSlotLocalPositions.push(local);
       const slot = this.scene.add.rectangle(
@@ -156,24 +165,17 @@ export class TrainCard {
     
     // Update load slots
     const capacity = TRAIN_PROPERTIES[this.player.trainType].capacity;
-    const currentCapacity = this.loadSlots.length;
+
+    // Rebuild the slots even when capacity is unchanged: the load circles sit in
+    // different places on each card (e.g. Heavy Freight vs Superfreight).
+    this.loadTokens.forEach(token => token.destroy());
+    this.loadTokens = [];
+    this.loadSlots.forEach(slot => slot.destroy());
+    this.loadSlots = [];
     
-    if (currentCapacity !== capacity) {
-      // Clear existing load tokens
-      this.loadTokens.forEach(token => token.destroy());
-      this.loadTokens = [];
-      
-      // Clear existing slots
-      this.loadSlots.forEach(slot => slot.destroy());
-      this.loadSlots = [];
-      
-      // Create new slots
-      this.createLoadSlots(capacity);
-      this.loadSlots.forEach(slot => this.container.addLocal(slot));
-      
-      // Update loads to show tokens in new slots
-      this.updateLoads();
-    }
+    this.createLoadSlots(capacity);
+    this.loadSlots.forEach(slot => this.container.addLocal(slot));
+    this.updateLoads();
   }
 
   // Method to get the container
