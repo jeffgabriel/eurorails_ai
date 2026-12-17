@@ -197,6 +197,7 @@ import {
   AIActionType,
   TrainType,
   TerrainType,
+  TrackSegment,
   WorldSnapshot,
   GameContext,
   StrategicRoute,
@@ -397,7 +398,7 @@ describe('JIRA-201: F1 injection drops BuildTrack when UpgradeTrain is injected'
    */
   it('keeps up to 15M of track when the purchase is a crossgrade', async () => {
     mockGetMemory.mockResolvedValue(makeMemory(5));
-    const section = (col: number) => ({
+    const section = (col: number): TrackSegment => ({
       from: { x: 0, y: 0, row: 11, col, terrain: TerrainType.Clear },
       to: { x: 0, y: 0, row: 11, col: col + 1, terrain: TerrainType.Clear },
       cost: 5,

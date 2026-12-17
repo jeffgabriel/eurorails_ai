@@ -1,4 +1,5 @@
 import { injectTrainPurchase } from '../../services/ai/trainPurchaseInjection';
+import { GuardrailEnforcer } from '../../services/ai/GuardrailEnforcer';
 import { TurnValidator } from '../../services/ai/TurnValidator';
 import {
   AIActionType,
@@ -13,6 +14,7 @@ import {
   TurnPlanUpgradeTrain,
   WorldSnapshot,
 } from '../../../shared/types/GameTypes';
+import { ActiveEffect, BuildRestriction, EventCardType } from '../../../shared/types/EventCard';
 
 const CROSSGRADE: TurnPlanUpgradeTrain = {
   type: AIActionType.UpgradeTrain,
@@ -194,5 +196,51 @@ describe('injectTrainPurchase', () => {
       { type: 'MultiAction', steps: [makeMove(), build] }, CROSSGRADE, makeContext(), snapshot,
     );
     expect(typesOf(plan)).toEqual([AIActionType.MoveTrain, AIActionType.UpgradeTrain]);
+  });
+
+  describe('with an event card that restricts building', () => {
+    function snapshotWith(cardType: EventCardType, build: BuildRestriction[]): WorldSnapshot {
+      const effect: ActiveEffect = {
+        cardId: 123,
+        cardType,
+        drawingPlayerId: 'bot-1',
+        drawingPlayerIndex: 0,
+        expiresAfterTurnNumber: 11,
+        affectedZone: new Set<string>(),
+        restrictions: { movement: [], build, pickupDelivery: [] },
+        pendingLostTurns: [],
+      };
+      return { ...makeSnapshot(100), activeEffects: [effect] };
+    }
+
+    async function injectAndGuard(snapshot: WorldSnapshot): Promise<{ plan: TurnPlan; overridden: boolean }> {
+      const plan = injectTrainPurchase(
+        { type: 'MultiAction', steps: [makeMove(), makeBuild(10, [2, 2, 2])] }, CROSSGRADE, makeContext(), snapshot,
+      );
+      const { overridden } = await GuardrailEnforcer.checkPlan(plan, makeContext(), snapshot, true, 0);
+      return { plan, overridden };
+    }
+
+    it('should keep the move and the crossgrade but no track during a Rail Strike', async () => {
+      const { plan, overridden } = await injectAndGuard(
+        snapshotWith(EventCardType.Strike, [{ type: 'no_build_for_player', targetPlayerId: 'bot-1' }]),
+      );
+
+      expect(typesOf(plan)).toEqual([AIActionType.MoveTrain, AIActionType.UpgradeTrain]);
+      expect(overridden).toBe(false);
+    });
+
+    it('should cut the track before a milepost blocked by Snow', async () => {
+      const { plan, overridden } = await injectAndGuard(
+        snapshotWith(EventCardType.Snow, [{ type: 'blocked_terrain', zone: ['10,12'] }]),
+      );
+
+      expect(typesOf(plan)).toEqual([
+        AIActionType.MoveTrain, AIActionType.UpgradeTrain, AIActionType.BuildTrack,
+      ]);
+      // Sections run (10,10)->(10,11)->(10,12): only the first avoids (10,12).
+      expect(trackCosts(plan)).toEqual([2]);
+      expect(overridden).toBe(false);
+    });
   });
 });

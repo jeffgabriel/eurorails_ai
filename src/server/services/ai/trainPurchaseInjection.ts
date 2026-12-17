@@ -15,7 +15,9 @@ import {
   TurnPlanUpgradeTrain,
   WorldSnapshot,
 } from '../../../shared/types/GameTypes';
+import { ActiveEffect, BuildRestriction } from '../../../shared/types/EventCard';
 import { CROSSGRADE_COST, CROSSGRADE_TRACK_LIMIT } from '../../../shared/constants/gameRules';
+import { isBuildBlockedForSection } from '../restrictionPredicates';
 import { TurnValidator } from './TurnValidator';
 
 /**
@@ -41,7 +43,7 @@ export function injectTrainPurchase(
     CROSSGRADE_TRACK_LIMIT - context.turnBuildCost,
     cashAfterMovement(steps, snapshot) - purchase.cost,
   );
-  const track = trimTrack(steps, budget);
+  const track = trimTrack(steps, budget, snapshot);
   if (track.length === 0) return withoutTrack;
 
   const withTrack = toPlan([
@@ -72,10 +74,15 @@ function cashAfterMovement(steps: TurnPlan[], snapshot: WorldSnapshot): number {
 }
 
 /**
- * The plan's build steps, cut at the first section that does not fit `budget`.
- * Sections are in build order, so what is kept still connects.
+ * The plan's build steps, cut at the first section that does not fit `budget` or
+ * that an active event card (Rail Strike, Snow) forbids: GuardrailEnforcer turns
+ * a whole plan holding such a section into a pass, crossgrade included. Sections
+ * are in build order, so what is kept still connects.
  */
-function trimTrack(steps: TurnPlan[], budget: number): TurnPlan[] {
+function trimTrack(steps: TurnPlan[], budget: number, snapshot: WorldSnapshot): TurnPlan[] {
+  const restrictions = (snapshot.activeEffects ?? []).flatMap(
+    (effect: ActiveEffect): BuildRestriction[] => effect.restrictions.build,
+  );
   const kept: TurnPlan[] = [];
   let remaining = budget;
   for (const step of steps) {
@@ -83,6 +90,7 @@ function trimTrack(steps: TurnPlan[], budget: number): TurnPlan[] {
     const segments: TrackSegment[] = [];
     for (const segment of step.segments) {
       if (segment.cost > remaining) break;
+      if (isBuildBlockedForSection(restrictions, segment, snapshot.bot.playerId).blocked) break;
       segments.push(segment);
       remaining -= segment.cost;
     }
