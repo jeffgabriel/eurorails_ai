@@ -345,6 +345,11 @@ export interface Stage3Result {
   routeWasCompleted: boolean;
   /** True when the active route was abandoned this turn. */
   routeWasAbandoned: boolean;
+  /**
+   * True when a turn continuing the active route made no progress on it.
+   * Only ActiveRouteContinuer sets it; absent means progress.
+   */
+  routeMadeNoProgress?: boolean;
   /** True when at least one delivery was executed in Stage 3. */
   hasDelivery: boolean;
   /** Remaining route stops before the route was completed or abandoned (BE-010). */

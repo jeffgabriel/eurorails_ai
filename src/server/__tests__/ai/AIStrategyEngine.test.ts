@@ -908,6 +908,77 @@ describe('AIStrategyEngine.takeTurn (Integration)', () => {
       delete process.env.ANTHROPIC_API_KEY;
     });
 
+    describe('turns without progress on the route (#389)', () => {
+      const route: StrategicRoute = {
+        stops: [
+          { action: 'pickup', loadType: 'Coal', city: 'Berlin' },
+          { action: 'deliver', loadType: 'Coal', city: 'Paris', demandCardId: 1, payment: 25 },
+        ],
+        currentStopIndex: 0,
+        phase: 'build',
+        createdAtTurn: 3,
+        reasoning: 'Test route',
+      };
+
+      /** Play one turn on `route`, six turns old, and return what was saved to memory. */
+      const playTurn = async (noProgressTurnsOnRoute: number, plan: any): Promise<any> => {
+        mockGetMemory.mockResolvedValue({
+          turnNumber: 9,
+          consecutiveDiscards: 0,
+          lastAction: null,
+          activeRoute: route,
+          turnsOnRoute: 6,
+          noProgressTurnsOnRoute,
+          routeHistory: [],
+          currentBuildTarget: null,
+          turnsOnTarget: 0,
+          deliveryCount: 0,
+          totalEarnings: 0,
+          consecutiveLlmFailures: 0,
+        });
+        mockCapture.mockResolvedValue(makeSnapshot({ botConfig: { skillLevel: 'easy' } } as any));
+        mockContextBuild.mockResolvedValue(makeContext());
+        mockTurnExecutorPlannerExecute.mockResolvedValue(mockTurnExecResult({
+          plan,
+          routeComplete: false,
+          routeAbandoned: false,
+          updatedRoute: route,
+        }));
+
+        await AIStrategyEngine.takeTurn('game-1', 'bot-1');
+
+        const patches = mockUpdateMemory.mock.calls.map((call: any[]) => call[2]);
+        return patches.find((patch: any) => 'turnsOnRoute' in patch);
+      };
+
+      it('should count a turn that made none and keep the route', async () => {
+        const patch = await playTurn(0, { type: AIActionType.PassTurn });
+
+        expect(patch.activeRoute).toBe(route);
+        expect(patch.turnsOnRoute).toBe(7);
+        expect(patch.noProgressTurnsOnRoute).toBe(1);
+      });
+
+      it('should start the count again after a turn that made progress', async () => {
+        const patch = await playTurn(2, {
+          type: AIActionType.BuildTrack,
+          segments: [makeSegment(10, 10, 10, 11)],
+        });
+
+        expect(patch.activeRoute).toBe(route);
+        expect(patch.noProgressTurnsOnRoute).toBe(0);
+      });
+
+      it('should abandon the route on the third such turn in a row', async () => {
+        const patch = await playTurn(2, { type: AIActionType.PassTurn });
+
+        expect(patch.activeRoute).toBeNull();
+        expect(patch.turnsOnRoute).toBe(0);
+        expect(patch.noProgressTurnsOnRoute).toBe(0);
+        expect(patch.routeHistory).toEqual([{ route, outcome: 'abandoned', turns: 7 }]);
+      });
+    });
+
     it('should consult LLM for new route when no active route', async () => {
       // Reset memory to default (no active route)
       mockGetMemory.mockResolvedValue({

@@ -570,6 +570,12 @@ export interface BotMemoryState {
     activeRoute: StrategicRoute | null;
     /** How many turns the bot has been on the current route */
     turnsOnRoute: number;
+    /**
+     * How many turns in a row, up to the last one, made no progress on the
+     * current route. Back to 0 on a turn that makes progress and on a new route.
+     * Absent in memory saved before this was counted: read as 0.
+     */
+    noProgressTurnsOnRoute?: number;
     /** History of completed/abandoned routes */
     routeHistory: Array<{ route: StrategicRoute; outcome: 'completed' | 'abandoned'; turns: number }>;
     /** Key of the most recently abandoned route — prevents re-selecting same route */

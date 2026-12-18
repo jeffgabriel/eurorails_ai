@@ -28,7 +28,7 @@ import { LLMStrategyBrain } from './LLMStrategyBrain';
 import type { Stage3Result } from './schemas';
 
 /**
- * Number of consecutive PassTurn-only turns on the same route before we abandon.
+ * Number of consecutive no-progress turns on the same route before we abandon.
  * After this many turns of zero forward progress, the route is treated as
  * unreachable and abandoned so TripPlanner can replan instead of letting the
  * bot PassTurn forever.
@@ -65,7 +65,7 @@ export class ActiveRouteContinuer {
     gridPoints: GridPoint[],
     tag: string,
     memory: BotMemoryState,
-  ): Promise<Pick<Stage3Result, 'decision' | 'activeRoute' | 'routeWasCompleted' | 'routeWasAbandoned' | 'hasDelivery' | 'execCompositionTrace' | 'pendingUpgradeAction' | 'upgradeSuppressionReason'>> {
+  ): Promise<Pick<Stage3Result, 'decision' | 'activeRoute' | 'routeWasCompleted' | 'routeWasAbandoned' | 'hasDelivery' | 'execCompositionTrace' | 'pendingUpgradeAction' | 'upgradeSuppressionReason' | 'routeMadeNoProgress'>> {
     // ── Auto-execute from active route (no LLM call) ──
     const execResult = await TurnExecutorPlanner.execute(activeRoute, snapshot, context, brain, gridPoints);
 
@@ -78,10 +78,15 @@ export class ActiveRouteContinuer {
 
     const routeSummary = `Route: ${activeRoute.stops.map(s => `${s.action}(${s.loadType}@${s.city})`).join(' → ')}`;
 
-    // Detect stuck-route: route is alive but execution produced no progress
-    // and we have already spent ≥ STUCK_ROUTE_PASSTURN_THRESHOLD - 1 turns on this route.
-    // memory.turnsOnRoute is the count of *prior* turns on this route, so >= threshold-1
-    // means this is the Nth no-progress turn. Abandon so TripPlanner can replan.
+    // Detect stuck-route: route is alive, execution produced no progress, and
+    // the STUCK_ROUTE_PASSTURN_THRESHOLD - 1 turns before this one produced none
+    // either. memory.noProgressTurnsOnRoute counts those *prior* turns in a row,
+    // so >= threshold-1 means this is the Nth no-progress turn running. Abandon
+    // so TripPlanner can replan.
+    //
+    // The count is of no-progress turns, not of turns on the route (#389): a
+    // route the bot has been working for a while is not dropped for one blocked
+    // turn, e.g. a Rail Strike with nothing to build.
     //
     // JIRA-234 Defect A3: widen "no progress" to also catch the case where the
     // executor produces non-empty plans (e.g., a degenerate MoveTrain or BuildTrack)
@@ -102,11 +107,11 @@ export class ActiveRouteContinuer {
     const noProgress = execResult.plans.length === 0
       || allPlansArePassTurn
       || zeroProgressBuild;
-    const turnsOnRoute = memory.turnsOnRoute ?? 0;
+    const priorNoProgressTurns = memory.noProgressTurnsOnRoute ?? 0;
     const isStuck = noProgress
       && !execResult.routeComplete
       && !execResult.routeAbandoned
-      && turnsOnRoute >= STUCK_ROUTE_PASSTURN_THRESHOLD - 1;
+      && priorNoProgressTurns >= STUCK_ROUTE_PASSTURN_THRESHOLD - 1;
 
     // When a post-delivery replan ran (PostDeliveryReplanner → TripPlanner.planTrip),
     // the new active route's reasoning carries the planner's full diagnostic — verbose
@@ -117,7 +122,7 @@ export class ActiveRouteContinuer {
     const replanRouteReasoning = replanHappened ? (execResult.updatedRoute?.reasoning ?? '') : '';
 
     const baseReasoning = isStuck
-      ? `[stuck-route-abandon] no progress for ${turnsOnRoute + 1} turns (a2=${execResult.compositionTrace.a2.terminationReason || 'none'}); abandoning so TripPlanner can replan`
+      ? `[stuck-route-abandon] no progress for ${priorNoProgressTurns + 1} turns (a2=${execResult.compositionTrace.a2.terminationReason || 'none'}); abandoning so TripPlanner can replan`
       : `[route-executor] stop ${activeRoute.currentStopIndex}/${activeRoute.stops.length}, phase=${activeRoute.phase}`;
 
     const reasoning = replanRouteReasoning.trim().length > 0
@@ -163,6 +168,7 @@ export class ActiveRouteContinuer {
       activeRoute,
       routeWasCompleted,
       routeWasAbandoned,
+      routeMadeNoProgress: noProgress,
       hasDelivery,
       execCompositionTrace,
       // JIRA-198: Forward upgrade signal from TurnExecutorPlanner so the existing

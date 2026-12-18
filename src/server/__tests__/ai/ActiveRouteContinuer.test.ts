@@ -416,7 +416,7 @@ describe('ActiveRouteContinuer.run', () => {
     ])('abandons stuck route after threshold turns of PassTurn-only output (a2=%s)', async (terminationReason) => {
       // Reproduces game c5f36a97 / 0c6f0fb6 — bot stuck on a route whose pickup
       // city it cannot reach. TurnExecutorPlanner returns no plans (PassTurn),
-      // and after ≥ 2 prior turns on this route the next no-progress turn must
+      // and after 2 prior no-progress turns in a row the next one must
       // abandon so TripPlanner can replan instead of PassTurning forever.
       const activeRoute = makeRoute({ currentStopIndex: 0 });
       const trace = { ...makeTrace(), a2: { iterations: 1, terminationReason } };
@@ -435,7 +435,7 @@ describe('ActiveRouteContinuer.run', () => {
         brain,
         gridPoints,
         tag,
-        makeMemory({ turnsOnRoute: 2 }),
+        makeMemory({ turnsOnRoute: 2, noProgressTurnsOnRoute: 2 }),
       );
 
       expect(result.routeWasAbandoned).toBe(true);
@@ -443,6 +443,59 @@ describe('ActiveRouteContinuer.run', () => {
       expect(result.activeRoute).toBe(activeRoute);
       expect(result.decision.model).toBe('stuck-route-abandon');
       expect(result.decision.reasoning).toContain('stuck-route-abandon');
+      expect(result.decision.reasoning).toContain('no progress for 3 turns');
+    });
+
+    it('does NOT abandon an old route on its first turn without progress (#389)', async () => {
+      // Six turns into a route that was moving along, one turn produces nothing
+      // (say a Rail Strike with nothing to build). That is one blocked turn, not
+      // a stuck route.
+      const activeRoute = makeRoute({ currentStopIndex: 0 });
+      mockExecute.mockResolvedValue(makeExecResult({ plans: [], routeComplete: false, routeAbandoned: false }));
+
+      const result = await ActiveRouteContinuer.run(
+        activeRoute,
+        makeSnapshot(),
+        makeContext(),
+        brain,
+        gridPoints,
+        tag,
+        makeMemory({ turnsOnRoute: 6, noProgressTurnsOnRoute: 0 }),
+      );
+
+      expect(result.routeWasAbandoned).toBe(false);
+      expect(result.routeMadeNoProgress).toBe(true);
+      expect(result.decision.model).toBe('route-executor');
+    });
+
+    it('does NOT abandon on the second turn in a row without progress', async () => {
+      const activeRoute = makeRoute({ currentStopIndex: 0 });
+      mockExecute.mockResolvedValue(makeExecResult({ plans: [], routeComplete: false, routeAbandoned: false }));
+
+      const result = await ActiveRouteContinuer.run(
+        activeRoute,
+        makeSnapshot(),
+        makeContext(),
+        brain,
+        gridPoints,
+        tag,
+        makeMemory({ turnsOnRoute: 6, noProgressTurnsOnRoute: 1 }),
+      );
+
+      expect(result.routeWasAbandoned).toBe(false);
+      expect(result.routeMadeNoProgress).toBe(true);
+    });
+
+    it('reads memory saved before no-progress turns were counted as none so far', async () => {
+      const activeRoute = makeRoute({ currentStopIndex: 0 });
+      mockExecute.mockResolvedValue(makeExecResult({ plans: [], routeComplete: false, routeAbandoned: false }));
+
+      const result = await ActiveRouteContinuer.run(
+        activeRoute, makeSnapshot(), makeContext(), brain, gridPoints, tag,
+        makeMemory({ turnsOnRoute: 6 }),
+      );
+
+      expect(result.routeWasAbandoned).toBe(false);
     });
 
     it('does NOT abandon a fresh route on its first PassTurn turn (turnsOnRoute=0)', async () => {
@@ -486,10 +539,11 @@ describe('ActiveRouteContinuer.run', () => {
         brain,
         gridPoints,
         tag,
-        makeMemory({ turnsOnRoute: 5 }),
+        makeMemory({ turnsOnRoute: 5, noProgressTurnsOnRoute: 2 }),
       );
 
       expect(result.routeWasAbandoned).toBe(false);
+      expect(result.routeMadeNoProgress).toBe(false);
       expect(result.activeRoute).toBe(updatedRoute);
       expect(result.decision.model).toBe('route-executor');
     });

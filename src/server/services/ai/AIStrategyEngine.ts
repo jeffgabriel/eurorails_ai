@@ -399,6 +399,7 @@ export class AIStrategyEngine {
 
       let routeWasCompleted = false;
       let routeWasAbandoned = false;
+      let routeMadeNoProgress = false; // set by ActiveRouteContinuer (#389)
       let hasDelivery = false; // set true by TurnExecutorPlanner when a delivery occurs
       let execCompositionTrace: CompositionTrace | null = null; // populated by TurnExecutorPlanner
       let previousRouteStops: RouteStop[] | null = null; // BE-010
@@ -423,6 +424,7 @@ export class AIStrategyEngine {
         // ── Auto-execute from active route (delegated to ActiveRouteContinuer) ──
         const partial = await ActiveRouteContinuer.run(activeRoute, snapshot, context, brain, gridPoints, tag, memory);
         ({ decision, activeRoute, routeWasCompleted, routeWasAbandoned, hasDelivery, execCompositionTrace, pendingUpgradeAction, upgradeSuppressionReason } = partial);
+        routeMadeNoProgress = partial.routeMadeNoProgress ?? false;
       } else {
         // ── No active route — delegated to NewRoutePlanner (JIRA-195b sub-slice D / JIRA-269) ──
         // NewRoutePlanner owns sub-stages D1-D7 + E and all LLM-vs-deterministic dispatch (ADR-1).
@@ -755,13 +757,19 @@ export class AIStrategyEngine {
         }
         memoryPatch.activeRoute = null;
         memoryPatch.turnsOnRoute = 0;
+        memoryPatch.noProgressTurnsOnRoute = 0;
       } else if (activeRoute) {
         memoryPatch.activeRoute = activeRoute;
         memoryPatch.turnsOnRoute = (memory.turnsOnRoute ?? 0) + 1;
+        // Turns in a row without progress; the stuck-route check reads this next turn.
+        memoryPatch.noProgressTurnsOnRoute = routeMadeNoProgress
+          ? (memory.noProgressTurnsOnRoute ?? 0) + 1
+          : 0;
       } else if (memory.activeRoute && !activeRoute) {
         // Route was cleared mid-turn (e.g., delivery triggered re-planning)
         memoryPatch.activeRoute = null;
         memoryPatch.turnsOnRoute = 0;
+        memoryPatch.noProgressTurnsOnRoute = 0;
       }
 
       // BE-010: Store/clear previous route stops for LLM context
@@ -849,6 +857,7 @@ export class AIStrategyEngine {
           if (hasOrphanedStop) {
             memoryPatch.activeRoute = null;
             memoryPatch.turnsOnRoute = 0;
+            memoryPatch.noProgressTurnsOnRoute = 0;
             activeRoute = null;
           }
         }
@@ -883,6 +892,7 @@ export class AIStrategyEngine {
           if (hasOrphanedStop) {
             memoryPatch.activeRoute = null;
             memoryPatch.turnsOnRoute = 0;
+            memoryPatch.noProgressTurnsOnRoute = 0;
             activeRoute = null;
           }
         }
