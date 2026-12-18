@@ -30,7 +30,7 @@ jest.mock('../services/ActiveEffectManager', () => ({
 import { createServer, Server as HTTPServer } from 'http';
 import { AddressInfo } from 'net';
 import { io as ioClient, Socket as ClientSocket } from 'socket.io-client';
-import { initializeSocketIO, getSocketIO, emitToGame, emitToLobby } from '../services/socketService';
+import { initializeSocketIO, getSocketIO, emitToGame, emitToLobby, emitToUserInGame } from '../services/socketService';
 import { db } from '../db';
 import { PlayerService } from '../services/playerService';
 import { GameService } from '../services/gameService';
@@ -141,6 +141,23 @@ describe('socketService room membership (#298)', () => {
       const patch = nextEvent<unknown>(client, 'state:patch');
       emitToGame(GAME_ID, 'state:patch', { patch: {}, serverSeq: 8 });
       await expect(patch).resolves.toEqual({ patch: {}, serverSeq: 8 });
+    });
+
+    it('reaches all of one user\'s devices, and nobody else\'s, with a private event (#380)', async () => {
+      mockIsMember.mockResolvedValue(true);
+      const phone = await connect(MEMBER_ID);
+      const desktop = await connect(MEMBER_ID);
+      const opponent = await connect(OUTSIDER_ID);
+      for (const client of [phone, desktop, opponent]) {
+        const joined = nextEvent<unknown>(client, 'state:init');
+        client.emit('join', { gameId: GAME_ID });
+        await joined;
+      }
+
+      const received = [phone, desktop, opponent].map((client) => receives(client, 'demand-marks:updated'));
+      emitToUserInGame(GAME_ID, MEMBER_ID, 'demand-marks:updated', { gameId: GAME_ID, marks: {} });
+
+      expect(await Promise.all(received)).toEqual([true, true, false]);
     });
 
     it('rejects an unauthenticated socket without joining the room', async () => {

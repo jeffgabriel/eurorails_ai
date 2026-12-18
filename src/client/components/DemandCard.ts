@@ -151,6 +151,17 @@ export class DemandCard extends ContainerLite {
     }
   }
 
+  /** Show the check the player made elsewhere; does not report it as a change. */
+  public showMarkedDemandIndex(index: number | null): void {
+    this.markedDemandIndex = index;
+    this.syncMarkIcons();
+  }
+
+  /** Id of the demand card shown, or undefined for an empty slot. */
+  public getCardId(): number | undefined {
+    return this.cardId;
+  }
+
   private syncMarkIcons(): void {
     // Ensure only one "on" at a time.
     for (let i = 0; i < this.markIcons.length; i++) {

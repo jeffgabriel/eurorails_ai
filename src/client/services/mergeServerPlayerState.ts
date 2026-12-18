@@ -1,5 +1,12 @@
 import { Player } from "../../shared/types/GameTypes";
 
+type Milepost = { row: number; col: number } | null | undefined;
+
+/** True when both name the same milepost, or both are off the board. */
+export function isSameMilepost(a: Milepost, b: Milepost): boolean {
+  return a?.row === b?.row && a?.col === b?.col;
+}
+
 /**
  * Merge a server-authoritative player row into the locally-held player.
  *
@@ -10,13 +17,18 @@ import { Player } from "../../shared/types/GameTypes";
  * - hand: server wins when provided (issue #176 — hands are public and
  *   server-authoritative).
  * - trainState, when the server row carries one:
- *   - local player with existing trainState: server trainState wins EXCEPT the
- *     client-managed fields — position (local kept if set; the server copy can
- *     be outdated mid-turn), movementHistory (local kept if non-empty; needed
+ *   - local player whose train the server has somewhere else than this client:
+ *     another of the player's devices moved it (#380), so the server trainState
+ *     is taken as-is and this client's movement bookkeeping is dropped with it.
+ *     Not while this client has a train action of its own under way
+ *     (`trainActionPending`): the server then reports the result of that action
+ *     before this client has applied it.
+ *   - local player otherwise: server trainState wins EXCEPT the client-managed
+ *     fields — position, movementHistory (local kept if non-empty; needed
  *     for direction-reversal checks), remainingMovement (server never manages
  *     it; critical for ferry half-rate), ferryState and justCrossedFerry
  *     (client-managed).
- *   - otherwise: server trainState taken as-is.
+ *   - other players: server trainState taken as-is.
  * - trainState, when the server row omits it: local trainState kept. The HTTP
  *   refresh path's "reset non-local trainState to empty" is call-site policy
  *   in PlayerStateService, deliberately NOT applied here — the socket patch
@@ -28,6 +40,7 @@ export function mergeServerPlayerState(
   local: Player,
   server: Player,
   isLocalPlayer: boolean,
+  trainActionPending: boolean = false,
 ): Player {
   const merged: Player = {
     ...local,
@@ -40,7 +53,10 @@ export function mergeServerPlayerState(
     return merged;
   }
 
-  if (isLocalPlayer && local.trainState) {
+  const movedElsewhere = !trainActionPending
+    && !isSameMilepost(local.trainState?.position, server.trainState.position);
+
+  if (isLocalPlayer && local.trainState && !movedElsewhere) {
     merged.trainState = {
       ...server.trainState,
       position: local.trainState.position || server.trainState.position,

@@ -2,7 +2,8 @@ import express from 'express';
 import { ActionRestrictionError, PlayerService } from '../services/playerService';
 import { authenticateToken } from '../middleware/authMiddleware';
 import { requireGameMembership } from '../middleware/gameMembership';
-import { emitStatePatch, getSocketIO } from '../services/socketService';
+import { emitStatePatch, emitToUserInGame, getSocketIO } from '../services/socketService';
+import { getDemandMarks, isDemandIndex, setDemandMark } from '../services/demandMarks';
 import { TrainType } from '../../shared/types/GameTypes';
 import { LoadType } from '../../shared/types/LoadTypes';
 import { TurnGuardError } from '../services/turnGuard';
@@ -124,6 +125,45 @@ router.get('/:gameId', authenticateToken, requireGameMembership('gameId'), async
     } catch (error) {
         console.error('Error in GET /:gameId route:', error);
         return res.status(500).json({ error: 'Failed to get players' });
+    }
+});
+
+// The demands the caller has checked on their cards (#380). Private to the caller:
+// never part of the player data the other players receive.
+router.get('/:gameId/demand-marks', authenticateToken, requireGameMembership('gameId'), async (req, res) => {
+    try {
+        return res.status(200).json({ marks: await getDemandMarks(req.params.gameId, requireUserId(req)) });
+    } catch (error) {
+        console.error('Error in GET /:gameId/demand-marks route:', error);
+        return res.status(500).json({ error: 'Failed to get checked demands' });
+    }
+});
+
+// Check a demand on one of the caller's cards, or clear it (demandIndex null).
+// Body: { cardId, demandIndex }. Allowed at any time: it has no effect on play.
+router.put('/:gameId/demand-marks', authenticateToken, requireGameMembership('gameId'), async (req, res) => {
+    try {
+        const { gameId } = req.params;
+        const { cardId, demandIndex } = req.body as { cardId?: unknown; demandIndex?: unknown };
+        const userId = requireUserId(req);
+
+        if (typeof cardId !== 'number' || !Number.isInteger(cardId) || !isDemandIndex(demandIndex)) {
+            return res.status(400).json({
+                error: 'Validation error',
+                details: 'cardId must be a card id and demandIndex 0, 1, 2 or null'
+            });
+        }
+
+        const marks = await setDemandMark(gameId, userId, cardId, demandIndex);
+        if (!marks) {
+            return res.status(409).json({ error: 'Conflict', details: 'That card is not in your hand' });
+        }
+
+        emitToUserInGame(gameId, userId, 'demand-marks:updated', { gameId, marks });
+        return res.status(200).json({ marks });
+    } catch (error) {
+        console.error('Error in PUT /:gameId/demand-marks route:', error);
+        return res.status(500).json({ error: 'Failed to save checked demand' });
     }
 });
 

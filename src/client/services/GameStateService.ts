@@ -2,7 +2,7 @@ import { FullGameState, BorrowResult, Player } from '../../shared/types/GameType
 import { PlayerStateService } from './PlayerStateService';
 import { config } from '../config/apiConfig';
 import { TrainType } from '../../shared/types/GameTypes';
-import { mergeServerPlayerState } from './mergeServerPlayerState';
+import { isSameMilepost, mergeServerPlayerState } from './mergeServerPlayerState';
 
 /**
  * Sprite reposition needed after a server patch; the scene resolves row/col
@@ -80,7 +80,8 @@ export class GameStateService {
      * Apply a server state:patch to the game state: merge player rows
      * (preserving client-managed trainState fields for the local player),
      * update currentPlayerIndex/status, and sync PlayerStateService.
-     * Returns sprite updates for non-local players whose position changed.
+     * Returns sprite updates for players whose position changed. That includes the
+     * local player when another of their devices moved the train.
      */
     public applyServerPatch(patch: Partial<FullGameState>): { spriteUpdates: PatchSpriteUpdate[] } {
         const spriteUpdates: PatchSpriteUpdate[] = [];
@@ -95,14 +96,17 @@ export class GameStateService {
                     const isLocalPlayer = localPlayerId === updatedPlayer.id;
                     const oldPosition = existingPlayer.trainState?.position;
 
-                    this.gameState.players[index] = mergeServerPlayerState(existingPlayer, updatedPlayer, isLocalPlayer);
+                    const merged = mergeServerPlayerState(
+                        existingPlayer,
+                        updatedPlayer,
+                        isLocalPlayer,
+                        this.playerStateService?.isTrainActionPending() ?? false,
+                    );
+                    this.gameState.players[index] = merged;
 
-                    if (!isLocalPlayer) {
-                        const newPosition = updatedPlayer.trainState?.position;
-                        if (newPosition &&
-                            (oldPosition?.row !== newPosition.row || oldPosition?.col !== newPosition.col)) {
-                            spriteUpdates.push({ playerId: updatedPlayer.id, row: newPosition.row, col: newPosition.col });
-                        }
+                    const newPosition = merged.trainState?.position;
+                    if (newPosition && !isSameMilepost(oldPosition, newPosition)) {
+                        spriteUpdates.push({ playerId: updatedPlayer.id, row: newPosition.row, col: newPosition.col });
                     }
                 } else {
                     // Add new player (shouldn't happen in normal gameplay)

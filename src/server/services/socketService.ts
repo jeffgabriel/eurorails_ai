@@ -317,6 +317,7 @@ export function initializeSocketIO(server: HTTPServer): SocketIOServer {
         // Join before snapshotting state so no broadcast falls between the
         // snapshot's serverSeq and room membership.
         socket.join(gameId);
+        socket.join(userInGameRoom(gameId, memberId));
         joinedGameIds.add(gameId);
         db.query(
           `UPDATE players
@@ -806,6 +807,16 @@ export function emitToGame(gameId: string, event: string, data: unknown): void {
     return;
   }
   io.to(gameId).emit(event, data);
+}
+
+/** Room holding every device one user has the game open on. */
+function userInGameRoom(gameId: string, userId: string): string {
+  return `game:${gameId}:user:${userId}`;
+}
+
+/** Emit an event to one user's own devices in a game, and to nobody else. */
+export function emitToUserInGame(gameId: string, userId: string, event: string, data: unknown): void {
+  io?.to(userInGameRoom(gameId, userId)).emit(event, data);
 }
 
 /**
