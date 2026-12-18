@@ -48,7 +48,7 @@ import { getMajorCityGroups, getMajorCityLookup, computeEffectivePathLength } fr
 import { gridToPixel, loadGridPoints as loadGridPointsMap } from '../MapTopology';
 import { RouteValidator } from './RouteValidator';
 import { getMemory, updateMemory } from './BotMemory';
-import { initTurnLog, logPhase, flushTurnLog, LLMPhaseFields } from './DecisionLogger';
+import { initTurnLog, setTurnLogTurn, logPhase, flushTurnLog, LLMPhaseFields } from './DecisionLogger';
 import { TurnValidator } from './TurnValidator';
 import { injectTrainPurchase } from './trainPurchaseInjection';
 import { TripPlanner, TripPlanResult } from './TripPlanner';
@@ -222,13 +222,18 @@ export class AIStrategyEngine {
     // Load bot memory for state continuity across turns
     const memory = await getMemory(gameId, botPlayerId);
 
-    // Initialize decision logging for this turn
-    initTurnLog(gameId, botPlayerId, memory.turnNumber + 1);
+    // Initialize decision logging for this turn. The turn number is a guess
+    // until the snapshot is read: memory holds the last turn this bot played.
+    const guessedTurnNumber = memory.turnNumber + 1;
+    initTurnLog(gameId, botPlayerId, guessedTurnNumber);
 
     let snapshot: WorldSnapshot | undefined;
     try {
       // ── Stage 1: Capture world snapshot ──
       snapshot = await capture(gameId, botPlayerId);
+      // Log the turn number the database has, as the audit rows and the rest of
+      // this turn do. The guess above is one short on a bot's first turn (#389).
+      setTurnLogTurn(snapshot.turnNumber);
       // Auto-place bot if no position and has track (skip during initialBuild — no train placement yet)
       if (!snapshot.bot.position && snapshot.bot.existingSegments.length > 0 && snapshot.gameStatus !== 'initialBuild') {
         await AIStrategyEngine.autoPlaceBot(snapshot, memory.activeRoute);
@@ -250,7 +255,7 @@ export class AIStrategyEngine {
         await updateMemory(gameId, botPlayerId, {
           lastAction: AIActionType.PassTurn,
           consecutiveDiscards: 0,
-          turnNumber: memory.turnNumber + 1,
+          turnNumber: snapshot.turnNumber,
         });
         flushTurnLog();
         return {
@@ -1181,11 +1186,13 @@ export class AIStrategyEngine {
       );
       console.error(`${tag} PIPELINE ERROR (${durationMs}ms):`, error instanceof Error ? error.stack : error);
 
-      // Update bot memory even on pipeline error
+      // Update bot memory even on pipeline error. Without a snapshot the turn
+      // number is the same guess the log was opened with.
+      const failedTurnNumber = snapshot?.turnNumber ?? guessedTurnNumber;
       await updateMemory(gameId, botPlayerId, {
         lastAction: AIActionType.PassTurn,
         consecutiveDiscards: 0,
-        turnNumber: memory.turnNumber + 1,
+        turnNumber: failedTurnNumber,
       });
 
       flushTurnLog();
@@ -1200,7 +1207,7 @@ export class AIStrategyEngine {
         await db.query(
           `INSERT INTO bot_turn_audits (game_id, player_id, turn_number, action, cost, remaining_money, duration_ms, details)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [gameId, botPlayerId, memory.turnNumber + 1, AIActionType.PassTurn, 0, 0, durationMs, auditDetails],
+          [gameId, botPlayerId, failedTurnNumber, AIActionType.PassTurn, 0, 0, durationMs, auditDetails],
         );
       } catch (auditError) {
         console.warn(`${tag} Failed to write pipeline-error audit record:`, auditError instanceof Error ? auditError.message : auditError);

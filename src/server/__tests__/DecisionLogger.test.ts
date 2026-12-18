@@ -1,5 +1,6 @@
 import {
   initTurnLog,
+  setTurnLogTurn,
   logPhase,
   flushTurnLog,
   getCurrentLog,
@@ -31,6 +32,17 @@ describe('DecisionLogger', () => {
       expect(log!.playerId).toBe('player-456');
       expect(log!.turn).toBe(5);
       expect(log!.phases).toEqual([]);
+    });
+
+    it('lets the turn number be corrected once the game state is known (#389)', () => {
+      initTurnLog('game-123', 'player-456', 1);
+      setTurnLogTurn(2);
+      expect(getCurrentLog()!.turn).toBe(2);
+    });
+
+    it('ignores a turn number when no log is open', () => {
+      setTurnLogTurn(2);
+      expect(getCurrentLog()).toBeNull();
     });
 
     it('replaces previous log when called again', () => {

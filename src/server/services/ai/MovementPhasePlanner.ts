@@ -520,6 +520,18 @@ export class MovementPhasePlanner {
         continue;
       }
 
+      // ── Initial building turns: nothing to move ───────────────────────
+      // No train is on the board yet, so neither the move to a stop on the
+      // network nor the A3 move to a build origin can work: go straight to
+      // Phase B (#389). A stop off the network keeps the reason it has always
+      // had, which the stuck-route check reads.
+      if (context.isInitialBuild) {
+        trace.a2.terminationReason = context.citiesOnNetwork.includes(targetCity)
+          ? 'initial_build_no_train'
+          : 'stop_city_not_on_network';
+        break;
+      }
+
       // ── Stop city on network but bot is not there? → MOVE ────────────
       if (context.citiesOnNetwork.includes(targetCity)) {
         lastMoveTargetCity = targetCity;

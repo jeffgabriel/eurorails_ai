@@ -273,6 +273,7 @@ jest.mock('../../services/ai/TripPlanner', () => ({
 
 jest.mock('../../services/ai/DecisionLogger', () => ({
   initTurnLog: jest.fn(),
+  setTurnLogTurn: jest.fn(),
   logPhase: jest.fn(),
   flushTurnLog: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
 }));
