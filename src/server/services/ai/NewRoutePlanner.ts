@@ -48,6 +48,7 @@ import { LLMStrategyBrain } from './LLMStrategyBrain';
 import { TurnExecutor } from './TurnExecutor';
 import { ActionResolver } from './ActionResolver';
 import { TurnExecutorPlanner, CompositionTrace } from './TurnExecutorPlanner';
+import { routeTurnMadeNoProgress } from './ActiveRouteContinuer';
 import { appendLLMCall } from './LLMTranscriptLogger';
 import { TripPlanner, TripPlanResult } from './TripPlanner';
 import { loadGridPoints as loadGridPointsMap } from '../MapTopology';
@@ -110,6 +111,7 @@ export class NewRoutePlanner {
     let activeRoute: StrategicRoute | null = null;
     let routeWasCompleted = false;
     let routeWasAbandoned = false;
+    let routeMadeNoProgress = false;
     let hasDelivery = false;
     let secondaryDeliveryLog: Stage3Result['secondaryDeliveryLog'];
     const deadLoadDropActions: TurnPlanDropLoad[] = [];
@@ -419,6 +421,8 @@ export class NewRoutePlanner {
       };
 
       execCompositionTrace = execResult.compositionTrace;
+      // The route's first turn counts toward the stuck-route threshold like any other.
+      routeMadeNoProgress = routeTurnMadeNoProgress(execResult);
       if (execResult.routeComplete) {
         routeWasCompleted = true;
       } else if (execResult.routeAbandoned) {
@@ -480,6 +484,7 @@ export class NewRoutePlanner {
       activeRoute,
       routeWasCompleted,
       routeWasAbandoned,
+      routeMadeNoProgress,
       hasDelivery,
       previousRouteStops: null,
       secondaryDeliveryLog,

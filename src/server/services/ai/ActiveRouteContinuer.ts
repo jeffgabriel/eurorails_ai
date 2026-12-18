@@ -23,7 +23,7 @@ import {
   GridPoint,
   BotMemoryState,
 } from '../../../shared/types/GameTypes';
-import { TurnExecutorPlanner, CompositionTrace } from './TurnExecutorPlanner';
+import { TurnExecutorPlanner, CompositionTrace, TurnExecutorResult } from './TurnExecutorPlanner';
 import { LLMStrategyBrain } from './LLMStrategyBrain';
 import type { Stage3Result } from './schemas';
 
@@ -34,6 +34,36 @@ import type { Stage3Result } from './schemas';
  * bot PassTurn forever.
  */
 const STUCK_ROUTE_PASSTURN_THRESHOLD = 3;
+
+/**
+ * True when a turn's execution of a route made no progress on it: no plans,
+ * only passes, or a build that spent nothing toward a stop off the network.
+ *
+ * Used for every turn a route is executed, its first included
+ * (NewRoutePlanner), so the stuck-route count starts with the route.
+ *
+ * JIRA-234 Defect A3: "no progress" also covers the case where the executor
+ * produces non-empty plans (e.g., a degenerate MoveTrain or BuildTrack) but the
+ * underlying build phase failed to make progress toward an off-network
+ * delivery stop. Without this, a bot stuck building toward Oslo with $7M can
+ * PassTurn indefinitely because plans.length > 0.
+ */
+export function routeTurnMadeNoProgress(execResult: TurnExecutorResult): boolean {
+  const trace = execResult.compositionTrace;
+  const buildCost = trace?.build?.cost ?? 0;
+  const buildTarget = trace?.build?.target ?? null;
+  const a2Reason = trace?.a2?.terminationReason ?? '';
+  const movesUsed = trace?.moveBudget?.used ?? 0;
+  const allPlansArePassTurn = execResult.plans.length > 0
+    && execResult.plans.every((p) => p.type === AIActionType.PassTurn);
+  const zeroProgressBuild = buildCost === 0
+    && buildTarget !== null
+    && a2Reason === 'stop_city_not_on_network'
+    && movesUsed === 0;
+  return execResult.plans.length === 0
+    || allPlansArePassTurn
+    || zeroProgressBuild;
+}
 
 // ── ActiveRouteContinuer ──────────────────────────────────────────────────
 
@@ -87,26 +117,7 @@ export class ActiveRouteContinuer {
     // The count is of no-progress turns, not of turns on the route (#389): a
     // route the bot has been working for a while is not dropped for one blocked
     // turn, e.g. a Rail Strike with nothing to build.
-    //
-    // JIRA-234 Defect A3: widen "no progress" to also catch the case where the
-    // executor produces non-empty plans (e.g., a degenerate MoveTrain or BuildTrack)
-    // but the underlying build phase failed to make progress toward an off-network
-    // delivery stop. Without this, a bot stuck building toward Oslo with $7M can
-    // PassTurn indefinitely because plans.length > 0.
-    const trace = execResult.compositionTrace;
-    const buildCost = trace?.build?.cost ?? 0;
-    const buildTarget = trace?.build?.target ?? null;
-    const a2Reason = trace?.a2?.terminationReason ?? '';
-    const movesUsed = trace?.moveBudget?.used ?? 0;
-    const allPlansArePassTurn = execResult.plans.length > 0
-      && execResult.plans.every((p) => p.type === AIActionType.PassTurn);
-    const zeroProgressBuild = buildCost === 0
-      && buildTarget !== null
-      && a2Reason === 'stop_city_not_on_network'
-      && movesUsed === 0;
-    const noProgress = execResult.plans.length === 0
-      || allPlansArePassTurn
-      || zeroProgressBuild;
+    const noProgress = routeTurnMadeNoProgress(execResult);
     const priorNoProgressTurns = memory.noProgressTurnsOnRoute ?? 0;
     const isStuck = noProgress
       && !execResult.routeComplete

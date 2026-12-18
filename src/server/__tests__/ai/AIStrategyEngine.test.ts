@@ -1036,6 +1036,12 @@ describe('AIStrategyEngine.takeTurn (Integration)', () => {
 
       expect(result.reasoning).toContain('route-planned');
       expect(mockPlanRoute).toHaveBeenCalled();
+      // The new route's first turn only passed: it counts as one turn without progress (#389).
+      const routePatch = mockUpdateMemory.mock.calls
+        .map((call: any[]) => call[2])
+        .find((patch: any) => 'turnsOnRoute' in patch);
+      expect(routePatch.turnsOnRoute).toBe(1);
+      expect(routePatch.noProgressTurnsOnRoute).toBe(1);
 
       delete process.env.ANTHROPIC_API_KEY;
     });

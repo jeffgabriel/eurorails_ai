@@ -455,6 +455,7 @@ export class AIStrategyEngine {
             secondaryDeliveryLog, pendingUpgradeAction, upgradeSuppressionReason,
             execCompositionTrace,
           } = stage3Partial);
+          routeMadeNoProgress = stage3Partial.routeMadeNoProgress ?? false;
           snapshot = stage3Partial.snapshot;
           context = stage3Partial.context;
           if (stage3Partial.deadLoadDropActions.length > 0) {
