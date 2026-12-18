@@ -407,14 +407,31 @@ describe('MovementPhasePlanner.run — initial building turns (#389)', () => {
     const trace = makeTrace();
     mockResolveMove.mockResolvedValue({ success: false, error: 'Bot has no position on the map. Cannot move.' });
 
+    try {
+      const result = await MovementPhasePlanner.run(makeRoute(), makeSnapshot(), context, trace);
+
+      expect(mockResolveMove).not.toHaveBeenCalled();
+      expect(warned).not.toHaveBeenCalled();
+      expect(trace.a2.terminationReason).toBe('initial_build_no_train');
+      expect(result.accumulatedPlans).toHaveLength(0);
+      expect(result.routeAbandoned).toBe(false);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  it('does not try to move toward a build origin either, when the stop is off the network', async () => {
+    mockIsStopComplete.mockReturnValue(false);
+    const context = makeContext({ citiesOnNetwork: [], isInitialBuild: true });
+    const trace = makeTrace();
+
     const result = await MovementPhasePlanner.run(makeRoute(), makeSnapshot(), context, trace);
 
     expect(mockResolveMove).not.toHaveBeenCalled();
-    expect(warned).not.toHaveBeenCalled();
-    expect(trace.a2.terminationReason).toBe('initial_build_no_train');
+    expect(trace.a2.terminationReason).toBe('stop_city_not_on_network');
+    expect(trace.a3.terminationReason).toBeUndefined();
     expect(result.accumulatedPlans).toHaveLength(0);
     expect(result.routeAbandoned).toBe(false);
-    warned.mockRestore();
   });
 });
 

@@ -224,7 +224,8 @@ export class AIStrategyEngine {
 
     // Initialize decision logging for this turn. The turn number is a guess
     // until the snapshot is read: memory holds the last turn this bot played.
-    initTurnLog(gameId, botPlayerId, memory.turnNumber + 1);
+    const guessedTurnNumber = memory.turnNumber + 1;
+    initTurnLog(gameId, botPlayerId, guessedTurnNumber);
 
     let snapshot: WorldSnapshot | undefined;
     try {
@@ -1176,7 +1177,7 @@ export class AIStrategyEngine {
 
       // Update bot memory even on pipeline error. Without a snapshot the turn
       // number is the same guess the log was opened with.
-      const failedTurnNumber = snapshot?.turnNumber ?? memory.turnNumber + 1;
+      const failedTurnNumber = snapshot?.turnNumber ?? guessedTurnNumber;
       await updateMemory(gameId, botPlayerId, {
         lastAction: AIActionType.PassTurn,
         consecutiveDiscards: 0,
