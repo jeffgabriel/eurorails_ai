@@ -363,6 +363,34 @@ describe('NewRoutePlanner.run', () => {
     });
   });
 
+  describe('progress on the new route\'s first turn (#389)', () => {
+    const planFirstTurn = async (plans: TurnPlan[]): Promise<ReturnType<typeof NewRoutePlanner.run> extends Promise<infer R> ? R : never> => {
+      MockTripPlannerClass.mockImplementation(() => ({
+        planTrip: jest.fn().mockResolvedValue(makeTripResult(makeRoute())),
+      }) as unknown as TripPlanner);
+      mockExecute.mockResolvedValue(makeExecResult({ plans }));
+      return NewRoutePlanner.run(
+        makeSnapshot(), makeContext(), makeBrain(), gridPoints, makeMemory(), tag,
+        gameId, botPlayerId, BotSkillLevel.Medium,
+      );
+    };
+
+    it('reports no progress when the first turn only passes, so the turn is counted', async () => {
+      const result = await planFirstTurn([{ type: AIActionType.PassTurn } as TurnPlan]);
+
+      assertPlanResult(result);
+      expect(result.activeRoute).toBeDefined();
+      expect(result.routeMadeNoProgress).toBe(true);
+    });
+
+    it('reports progress when the first turn does something', async () => {
+      const result = await planFirstTurn([{ type: AIActionType.BuildTrack, segments: [] } as unknown as TurnPlan]);
+
+      assertPlanResult(result);
+      expect(result.routeMadeNoProgress).toBe(false);
+    });
+  });
+
   describe('Scenario 3 — TripPlanner null → heuristic fallback succeeds', () => {
     it('uses ActionResolver.heuristicFallback when TripPlanner returns null route', async () => {
       MockTripPlannerClass.mockImplementation(() => ({
