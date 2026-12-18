@@ -816,7 +816,11 @@ function userInGameRoom(gameId: string, userId: string): string {
 
 /** Emit an event to one user's own devices in a game, and to nobody else. */
 export function emitToUserInGame(gameId: string, userId: string, event: string, data: unknown): void {
-  io?.to(userInGameRoom(gameId, userId)).emit(event, data);
+  if (!io) {
+    console.warn('Socket.IO not initialized, cannot emit to user in game');
+    return;
+  }
+  io.to(userInGameRoom(gameId, userId)).emit(event, data);
 }
 
 /**

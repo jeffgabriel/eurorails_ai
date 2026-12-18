@@ -1,9 +1,12 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { ActionRestrictionError, PlayerService } from '../services/playerService';
 import { authenticateToken } from '../middleware/authMiddleware';
 import { requireGameMembership } from '../middleware/gameMembership';
 import { emitStatePatch, emitToUserInGame, getSocketIO } from '../services/socketService';
-import { getDemandMarks, isDemandIndex, setDemandMark } from '../services/demandMarks';
+import { getDemandMarks, isDemandIndexOrNull, setDemandMark } from '../services/demandMarks';
+import { isAuthRateLimitEnabled } from '../middleware/authRateLimit';
+import { rateLimitHandler } from '../middleware/errorHandler';
 import { TrainType } from '../../shared/types/GameTypes';
 import { LoadType } from '../../shared/types/LoadTypes';
 import { TurnGuardError } from '../services/turnGuard';
@@ -139,22 +142,40 @@ router.get('/:gameId/demand-marks', authenticateToken, requireGameMembership('ga
     }
 });
 
+// Checking a demand is a tap, so a person stays far below this. Counted per
+// user, in this process's memory, and off in tests like the auth limiters.
+const demandMarkWriteLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: (req: express.Request): string => requireUserId(req),
+    skip: (): boolean => !isAuthRateLimitEnabled(),
+    handler: rateLimitHandler,
+});
+
 // Check a demand on one of the caller's cards, or clear it (demandIndex null).
-// Body: { cardId, demandIndex }. Allowed at any time: it has no effect on play.
-router.put('/:gameId/demand-marks', authenticateToken, requireGameMembership('gameId'), async (req, res) => {
+// Body: { cardId, demandIndex, onlyIfUnset? }. With onlyIfUnset a card that
+// already has a check keeps it. Allowed at any time: it has no effect on play.
+router.put('/:gameId/demand-marks', authenticateToken, demandMarkWriteLimiter, requireGameMembership('gameId'), async (req, res) => {
     try {
         const { gameId } = req.params;
-        const { cardId, demandIndex } = req.body as { cardId?: unknown; demandIndex?: unknown };
+        const { cardId, demandIndex, onlyIfUnset } = req.body as {
+            cardId?: unknown; demandIndex?: unknown; onlyIfUnset?: unknown;
+        };
         const userId = requireUserId(req);
 
-        if (typeof cardId !== 'number' || !Number.isInteger(cardId) || !isDemandIndex(demandIndex)) {
+        if (
+            typeof cardId !== 'number' || !Number.isInteger(cardId) || !isDemandIndexOrNull(demandIndex)
+            || (onlyIfUnset !== undefined && typeof onlyIfUnset !== 'boolean')
+        ) {
             return res.status(400).json({
                 error: 'Validation error',
-                details: 'cardId must be a card id and demandIndex 0, 1, 2 or null'
+                details: 'cardId must be a card id, demandIndex 0, 1, 2 or null, and onlyIfUnset a boolean'
             });
         }
 
-        const marks = await setDemandMark(gameId, userId, cardId, demandIndex);
+        const marks = await setDemandMark(gameId, userId, cardId, demandIndex, onlyIfUnset === true);
         if (!marks) {
             return res.status(409).json({ error: 'Conflict', details: 'That card is not in your hand' });
         }

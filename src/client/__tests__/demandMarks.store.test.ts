@@ -1,4 +1,4 @@
-import { useDemandMarksStore } from '../lobby/store/demandMarks.store';
+import { resetDemandMarksStore, useDemandMarksStore } from '../lobby/store/demandMarks.store';
 import { authenticatedFetch } from '../services/authenticatedFetch';
 
 jest.mock('../services/authenticatedFetch', () => ({
@@ -11,6 +11,7 @@ const store = (): ReturnType<typeof useDemandMarksStore.getState> => useDemandMa
 
 describe('demand marks store (#380)', () => {
   beforeEach(() => {
+    resetDemandMarksStore();
     useDemandMarksStore.setState({ gameId: 'game-1', marks: {} });
   });
 
@@ -80,6 +81,49 @@ describe('demand marks store (#380)', () => {
     expect(store().marks).toEqual({ 17: 1 });
   });
 
+  it('should drop a loaded answer that is older than marks from another device', async () => {
+    let answerLoad: (value: unknown) => void = () => undefined;
+    mockFetch.mockImplementationOnce(() => new Promise((resolve) => { answerLoad = resolve; }));
+    const load = store().load('game-1');
+    store().receive('game-1', { 5: 0 });
+
+    answerLoad(ok({}));
+    await load;
+
+    expect(store().marks).toEqual({ 5: 0 });
+  });
+
+  it('should not ask the server again when what arrived during a save was its own echo', async () => {
+    let answerSave: (value: unknown) => void = () => undefined;
+    mockFetch.mockImplementationOnce(() => new Promise((resolve) => { answerSave = resolve; }));
+    const saved = store().setMark(17, 1);
+    await Promise.resolve();
+    store().receive('game-1', { 17: 1 });
+
+    answerSave(ok({ 17: 1 }));
+    await saved;
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(store().marks).toEqual({ 17: 1 });
+  });
+
+  it('should ask the server when another device wrote during a save', async () => {
+    let answerSave: (value: unknown) => void = () => undefined;
+    mockFetch.mockImplementationOnce(() => new Promise((resolve) => { answerSave = resolve; }));
+    const saved = store().setMark(17, 1);
+    await Promise.resolve();
+    // Arrives before the save's answer, but was written after it on the server.
+    store().receive('game-1', { 17: 1, 5: 0 });
+    mockFetch.mockResolvedValue(ok({ 17: 1, 5: 0 }));
+
+    answerSave(ok({ 17: 1 }));
+    await saved;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mockFetch.mock.calls[1][1]?.method).toBeUndefined();
+    expect(store().marks).toEqual({ 17: 1, 5: 0 });
+  });
+
   it('should keep the check, and keep working, when saving fails', async () => {
     const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     mockFetch.mockRejectedValueOnce(new Error('offline'));
@@ -97,7 +141,7 @@ describe('demand marks store (#380)', () => {
     const saveInBrowser = (marks: object): void => {
       window.localStorage.setItem(key, JSON.stringify({ v: 1, marks }));
     };
-    const puts = (): Array<{ cardId: number; demandIndex: number }> =>
+    const puts = (): Array<{ cardId: number; demandIndex: number | null; onlyIfUnset?: boolean }> =>
       mockFetch.mock.calls
         .filter(([, init]) => init?.method === 'PUT')
         .map(([, init]) => JSON.parse(init.body));
@@ -128,7 +172,10 @@ describe('demand marks store (#380)', () => {
 
       await store().load('game-1', 'player-1');
 
-      expect(puts()).toEqual([{ cardId: 17, demandIndex: 2 }, { cardId: 30, demandIndex: 0 }]);
+      expect(puts()).toEqual([
+        { cardId: 17, demandIndex: 2, onlyIfUnset: true },
+        { cardId: 30, demandIndex: 0, onlyIfUnset: true },
+      ]);
       expect(store().marks).toEqual({ 17: 2, 30: 0 });
       expect(window.localStorage.getItem(key)).toBeNull();
 
@@ -137,13 +184,13 @@ describe('demand marks store (#380)', () => {
       expect(puts()).toHaveLength(2);
     });
 
-    it('should keep the server check when both have one for a card', async () => {
+    it('should leave it to the server to keep a check it already has', async () => {
       saveInBrowser({ 17: 2 });
-      mockFetch.mockResolvedValueOnce(ok({ 17: 0 }));
+      mockFetch.mockResolvedValueOnce(ok({ 17: 0 })).mockResolvedValueOnce(ok({ 17: 0 }));
 
       await store().load('game-1', 'player-1');
 
-      expect(puts()).toEqual([]);
+      expect(puts()).toEqual([{ cardId: 17, demandIndex: 2, onlyIfUnset: true }]);
       expect(store().marks).toEqual({ 17: 0 });
       expect(window.localStorage.getItem(key)).toBeNull();
     });
@@ -157,9 +204,50 @@ describe('demand marks store (#380)', () => {
 
       await store().load('game-1', 'player-1');
 
-      expect(puts()).toEqual([{ cardId: 30, demandIndex: 1 }, { cardId: 41, demandIndex: 2 }]);
+      expect(puts()).toEqual([
+        { cardId: 30, demandIndex: 1, onlyIfUnset: true },
+        { cardId: 41, demandIndex: 2, onlyIfUnset: true },
+      ]);
       expect(store().marks).toEqual({ 41: 2 });
       expect(window.localStorage.getItem(key)).toBeNull();
+    });
+
+    it('should not bring back a check for a card the player changed while loading', async () => {
+      saveInBrowser({ 17: 2, 30: 0 });
+      let answerLoad: (value: unknown) => void = () => undefined;
+      mockFetch.mockImplementationOnce(() => new Promise((resolve) => { answerLoad = resolve; }));
+      const load = store().load('game-1', 'player-1');
+      // Checked and cleared again: the server ends up with no check for card 17.
+      mockFetch.mockResolvedValueOnce(ok({ 17: 1 })).mockResolvedValueOnce(ok({}));
+      void store().setMark(17, 1);
+      await store().setMark(17, null);
+      mockFetch.mockResolvedValueOnce(ok({ 30: 0 }));
+
+      answerLoad(ok({}));
+      await load;
+
+      expect(puts().filter((put) => put.onlyIfUnset)).toEqual([{ cardId: 30, demandIndex: 0, onlyIfUnset: true }]);
+      expect(store().marks).toEqual({ 30: 0 });
+    });
+
+    it('should send old checks only after taps already waiting to be saved', async () => {
+      saveInBrowser({ 30: 0 });
+      mockFetch.mockResolvedValueOnce(ok({}));
+      const answers: Array<(value: unknown) => void> = [];
+      mockFetch.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+      const load = store().load('game-1', 'player-1');
+      const tap = store().setMark(17, 1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(puts()).toEqual([{ cardId: 17, demandIndex: 1 }]);
+      answers[0](ok({ 17: 1 }));
+      await tap;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(puts()[1]).toEqual({ cardId: 30, demandIndex: 0, onlyIfUnset: true });
+      answers[1](ok({ 17: 1, 30: 0 }));
+      await load;
+
+      expect(store().marks).toEqual({ 17: 1, 30: 0 });
     });
 
     it('should keep the browser copy when the upload fails, to try again', async () => {

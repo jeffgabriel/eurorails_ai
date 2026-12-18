@@ -144,8 +144,7 @@ export class DemandCard extends ContainerLite {
 
   private setMarkedDemandIndex(index: number | null): void {
     if (this.markedDemandIndex === index) return;
-    this.markedDemandIndex = index;
-    this.syncMarkIcons();
+    this.showMarkedDemandIndex(index);
     if (this.cardId !== undefined) {
       this.onMarkedDemandIndexChange?.(this.cardId, this.markedDemandIndex);
     }

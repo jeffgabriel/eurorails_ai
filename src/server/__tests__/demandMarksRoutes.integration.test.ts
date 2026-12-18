@@ -120,6 +120,46 @@ describe('checked demands', () => {
     expect((await check(ownerId, 10, 1)).body).toEqual({ marks: { 10: 1 } });
   });
 
+  it('should drop them when the checks are read, so a card drawn again comes back unchecked', async () => {
+    await check(ownerId, 4, 0);
+    await check(ownerId, 5, 1);
+    await db.query("UPDATE players SET hand = '{5,6,10}' WHERE game_id = $1 AND user_id = $2", [gameId, ownerId]);
+    expect((await read(ownerId)).body).toEqual({ marks: { 5: 1 } });
+
+    await db.query("UPDATE players SET hand = '{4,5,6}' WHERE game_id = $1 AND user_id = $2", [gameId, ownerId]);
+    expect((await read(ownerId)).body).toEqual({ marks: { 5: 1 } });
+  });
+
+  it('should leave an existing check alone when asked to set only an unset card', async () => {
+    const bringOver = (cardId: number, demandIndex: number): request.Test =>
+      request(app)
+        .put(`/api/players/${gameId}/demand-marks`)
+        .set('Authorization', `Bearer ${tokenFor(ownerId)}`)
+        .send({ cardId, demandIndex, onlyIfUnset: true });
+    await check(ownerId, 4, 0);
+
+    expect((await bringOver(4, 2)).body).toEqual({ marks: { 4: 0 } });
+    expect((await bringOver(5, 1)).body).toEqual({ marks: { 4: 0, 5: 1 } });
+  });
+
+  it('should limit how fast one user can write checks', async () => {
+    const before = process.env.AUTH_RATE_LIMIT_ENABLED;
+    process.env.AUTH_RATE_LIMIT_ENABLED = 'true';
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 121; i++) {
+        statuses.push((await check(ownerId, 4, i % 3)).status);
+      }
+      expect(statuses.slice(0, 120).every((status: number): boolean => status === 200)).toBe(true);
+      expect(statuses[120]).toBe(429);
+      // Counted per user: another player is not held back.
+      expect((await check(otherId, 7, 0)).status).toBe(200);
+    } finally {
+      if (before === undefined) delete process.env.AUTH_RATE_LIMIT_ENABLED;
+      else process.env.AUTH_RATE_LIMIT_ENABLED = before;
+    }
+  });
+
   it('should refuse a card that is not in the hand', async () => {
     expect((await check(ownerId, 7, 0)).status).toBe(409);
     expect(mockEmit).not.toHaveBeenCalled();
