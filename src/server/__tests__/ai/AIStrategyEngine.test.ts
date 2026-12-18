@@ -187,6 +187,7 @@ jest.mock('../../services/ai/TripPlanner', () => ({
 // Mock DecisionLogger
 jest.mock('../../services/ai/DecisionLogger', () => ({
   initTurnLog: jest.fn(),
+  setTurnLogTurn: jest.fn(),
   logPhase: jest.fn(),
   flushTurnLog: jest.fn(),
 }));
@@ -243,7 +244,7 @@ import { emitToGame } from '../../services/socketService';
 import { getMemory, updateMemory } from '../../services/ai/BotMemory';
 import { loadGridPoints } from '../../services/MapTopology';
 import { PlayerService } from '../../services/playerService';
-import { logPhase } from '../../services/ai/DecisionLogger';
+import { initTurnLog, logPhase, setTurnLogTurn } from '../../services/ai/DecisionLogger';
 import {
   AIActionType,
   WorldSnapshot,
@@ -2107,6 +2108,23 @@ describe('AIStrategyEngine.takeTurn (Integration)', () => {
         turnsOnRoute: 0,
         routeHistory: [],
       } as any);
+    });
+
+    it('should number the log and the audit record with the database turn, not the memory guess (#389)', async () => {
+      // A bot's first turn: memory has played none, the database is on turn 2.
+      mockCapture.mockResolvedValue({ ...makeSnapshot(), turnNumber: 2 });
+      mockContextBuild.mockRejectedValue(new Error('Context build failed'));
+      mockQuery.mockResolvedValue({ rows: [] });
+
+      await AIStrategyEngine.takeTurn('game-1', 'bot-1');
+
+      expect(initTurnLog).toHaveBeenCalledWith('game-1', 'bot-1', 1);
+      expect(setTurnLogTurn).toHaveBeenCalledWith(2);
+      const auditCall = mockQuery.mock.calls.find(
+        (call: any[]) => typeof call[0] === 'string' && call[0].includes('bot_turn_audits'),
+      );
+      expect((auditCall![1] as any[])[2]).toBe(2);
+      expect(mockUpdateMemory).toHaveBeenCalledWith('game-1', 'bot-1', expect.objectContaining({ turnNumber: 2 }));
     });
 
     it('should insert bot_turn_audits record when pipeline throws', async () => {

@@ -522,6 +522,12 @@ export class MovementPhasePlanner {
 
       // ── Stop city on network but bot is not there? → MOVE ────────────
       if (context.citiesOnNetwork.includes(targetCity)) {
+        // No train is on the board during the initial building turns, so there
+        // is nothing to move: go straight to Phase B (#389).
+        if (context.isInitialBuild) {
+          trace.a2.terminationReason = 'initial_build_no_train';
+          break;
+        }
         lastMoveTargetCity = targetCity;
 
         // A Snow card drawn earlier this turn may have put the bot in a half-rate zone.

@@ -50,6 +50,14 @@ export function initTurnLog(gameId: string, playerId: string, turn: number): voi
   };
 }
 
+/**
+ * Correct the turn number of the log in progress. The log is opened before the
+ * game state is read, with a guess; this sets the turn the database has.
+ */
+export function setTurnLogTurn(turn: number): void {
+  if (currentLog) currentLog.turn = turn;
+}
+
 /** Optional LLM-specific fields for a decision phase */
 export interface LLMPhaseFields {
   llmModel?: string;

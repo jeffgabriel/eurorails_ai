@@ -56,6 +56,7 @@ jest.mock('../../services/ai/BotMemory', () => ({
 
 jest.mock('../../services/ai/DecisionLogger', () => ({
   initTurnLog: jest.fn(),
+  setTurnLogTurn: jest.fn(),
   logPhase: jest.fn(),
   flushTurnLog: jest.fn(),
 }));
