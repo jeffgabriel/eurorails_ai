@@ -5,6 +5,7 @@ import { authenticatedFetch } from './authenticatedFetch';
 import { config } from '../config/apiConfig';
 import { socketService } from '../lobby/shared/socket';
 import { useGameStore } from '../lobby/store/game.store';
+import { useDemandMarksStore } from '../lobby/store/demandMarks.store';
 import { isAccessTokenExpired } from '../lobby/shared/tokenUtils';
 import type { TrackDrawingManager } from '../components/TrackDrawingManager';
 
@@ -300,6 +301,12 @@ export class GameSocketCoordinator {
       }),
     );
 
+    this.unsubs.push(
+      socketService.onDemandMarksUpdated((data) => {
+        useDemandMarksStore.getState().receive(data.gameId, data.marks);
+      }),
+    );
+
     // Single subscription fanning out bot:turn-complete payloads to the caller.
     this.unsubs.push(
       socketService.onAnyEvent((eventName: string, ...args: any[]) => {
@@ -381,6 +388,10 @@ export class GameSocketCoordinator {
         deps.gameStateService.getGameState(),
       );
       this.applySpriteUpdates(spriteUpdates, deps);
+
+      // Another of the player's devices may have checked demands meanwhile.
+      // Not awaited: it handles its own failure and nothing below needs it.
+      void useDemandMarksStore.getState().load(this.gameId);
 
       const trackManager = deps.getTrackManager();
       if (trackManager) {

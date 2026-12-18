@@ -1,5 +1,6 @@
 // shared/socket.ts
 import { io, Socket } from 'socket.io-client';
+import type { DemandMarks } from '../../../shared/types/DemandCard';
 import type { ID, GameState, ClientToServerEvents, ServerToClientEvents, Player } from './types';
 import type {
   EventCardDrawnPayload,
@@ -615,6 +616,15 @@ class SocketService {
     (this.socket as any).on('autorun:status', handler);
     return () => {
       (this.socket as any)?.off('autorun:status', handler);
+    };
+  }
+
+  /** The local player checked a demand on one of their devices (possibly this one). */
+  onDemandMarksUpdated(callback: (data: { gameId: string; marks: DemandMarks }) => void): () => void {
+    if (!this.socket) return () => {};
+    (this.socket as any).on('demand-marks:updated', callback);
+    return () => {
+      (this.socket as any)?.off('demand-marks:updated', callback);
     };
   }
 

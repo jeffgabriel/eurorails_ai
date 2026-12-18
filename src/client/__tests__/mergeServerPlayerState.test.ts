@@ -63,11 +63,35 @@ describe('mergeServerPlayerState', () => {
   });
 
   describe('local player', () => {
-    it('preserves local position when set', () => {
+    it('takes the server train when another device moved it (#380)', () => {
+      const local = makePlayer({
+        trainState: makeTrainState({
+          position: position(2, 2),
+          remainingMovement: 9,
+          movementHistory: [{ cost: 1 }] as unknown as TrainState['movementHistory'],
+          ferryState: { status: 'just_arrived' } as unknown as TrainState['ferryState'],
+        }),
+      });
+      const server = makePlayer({ trainState: makeTrainState({ position: position(9, 9), remainingMovement: 4 }) });
+
+      const merged = mergeServerPlayerState(local, server, true);
+
+      expect(merged.trainState).toBe(server.trainState);
+      expect(merged.trainState.ferryState).toBeUndefined();
+    });
+
+    it('takes the train off the board when another device restarted the player', () => {
+      const local = makePlayer({ trainState: makeTrainState({ position: position(2, 2) }) });
+      const server = makePlayer({ trainState: makeTrainState({ position: null }) });
+
+      expect(mergeServerPlayerState(local, server, true).trainState.position).toBeNull();
+    });
+
+    it('keeps the local position while a train action of this client is under way', () => {
       const local = makePlayer({ trainState: makeTrainState({ position: position(2, 2) }) });
       const server = makePlayer({ trainState: makeTrainState({ position: position(9, 9) }) });
 
-      const merged = mergeServerPlayerState(local, server, true);
+      const merged = mergeServerPlayerState(local, server, true, true);
 
       expect(merged.trainState.position).toEqual(position(2, 2));
     });

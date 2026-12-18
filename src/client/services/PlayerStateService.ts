@@ -3,7 +3,7 @@ import { LoadActionResult, LoadType } from '../../shared/types/LoadTypes';
 import { DemandCard } from '../../shared/types/DemandCard';
 import { config } from '../config/apiConfig';
 import { authenticatedFetch } from './authenticatedFetch';
-import { mergeServerPlayerState } from './mergeServerPlayerState';
+import { isSameMilepost, mergeServerPlayerState } from './mergeServerPlayerState';
 
 /**
  * Sprite reposition needed after a server refresh; the scene applies it
@@ -44,6 +44,27 @@ function isLoadActionResult(value: any): value is LoadActionResult {
 export class PlayerStateService {
     private localPlayerId: string | null = null;
     private localPlayer: Player | null = null;
+    /** Requests of this client that move the train and are not answered yet. */
+    private pendingTrainActions = 0;
+    /** Counts those requests, so a refresh can tell that one was made while it waited. */
+    private trainActionCount = 0;
+
+    /**
+     * True while this client is placing or moving the train, or undoing a move.
+     * The server's position may then already be ahead of the one held here.
+     */
+    public isTrainActionPending(): boolean {
+        return this.pendingTrainActions > 0;
+    }
+
+    private beginTrainAction(): void {
+        this.pendingTrainActions++;
+        this.trainActionCount++;
+    }
+
+    private endTrainAction(): void {
+        this.pendingTrainActions--;
+    }
 
     /**
      * Create a copy of a Player object but omit trainState.position.
@@ -160,7 +181,8 @@ export class PlayerStateService {
      * preserving object identity of existing player entries (callers hold
      * references across await points) and client-managed trainState fields
      * for the local player.
-     * Returns sprite updates for non-local players with a server position.
+     * Returns sprite updates for other players with a server position, and for the
+     * local player when another of their devices moved the train.
      * Errors are logged and yield an empty update list (matches prior contract).
      */
     public async refreshPlayersFromServer(
@@ -172,6 +194,8 @@ export class PlayerStateService {
             return { spriteUpdates };
         }
 
+        const trainActionsBefore = this.trainActionCount;
+        const pendingBefore = this.isTrainActionPending();
         try {
             const response = await authenticatedFetch(`${config.apiBaseUrl}/api/players/${gameId}`);
 
@@ -181,12 +205,15 @@ export class PlayerStateService {
             }
 
             const players: Player[] = await response.json();
+            // The rows may predate a train action made while they were fetched.
+            const trainActionPending = pendingBefore || this.trainActionCount !== trainActionsBefore;
 
             players.forEach((serverPlayer: Player) => {
                 const localPlayer = gameState.players.find(p => p.id === serverPlayer.id);
                 if (localPlayer) {
                     const isLocalPlayer = this.localPlayerId === serverPlayer.id;
-                    const merged = mergeServerPlayerState(localPlayer, serverPlayer, isLocalPlayer);
+                    const oldPosition = localPlayer.trainState?.position;
+                    const merged = mergeServerPlayerState(localPlayer, serverPlayer, isLocalPlayer, trainActionPending);
 
                     // Refresh-path policy: the full player GET omitting trainState for a
                     // non-local player means it was cleared server-side — reset instead of
@@ -205,8 +232,9 @@ export class PlayerStateService {
                     // Mutate in place to preserve object identity
                     Object.assign(localPlayer, merged);
 
-                    if (!isLocalPlayer && serverPlayer.trainState?.position) {
-                        const { x, y, row, col } = serverPlayer.trainState.position;
+                    const newPosition = merged.trainState?.position;
+                    if (newPosition && (!isLocalPlayer || !isSameMilepost(oldPosition, newPosition))) {
+                        const { x, y, row, col } = newPosition;
                         spriteUpdates.push({ playerId: serverPlayer.id, x, y, row, col });
                     }
                 } else {
@@ -282,6 +310,7 @@ export class PlayerStateService {
             return failed;
         }
 
+        this.beginTrainAction();
         try {
             const response = await authenticatedFetch(`${config.apiBaseUrl}/api/players/place-train`, {
                 method: 'POST',
@@ -308,6 +337,8 @@ export class PlayerStateService {
         } catch (error) {
             console.error('Error placing train:', error);
             return failed;
+        } finally {
+            this.endTrainAction();
         }
     }
 
@@ -343,6 +374,7 @@ export class PlayerStateService {
 
         // Cleared before the request, so a call that throws leaves no earlier reason behind.
         this.lastMoveError = null;
+        this.beginTrainAction();
         try {
             const response = await authenticatedFetch(`${config.apiBaseUrl}/api/players/move-train`, {
                 method: 'POST',
@@ -395,6 +427,8 @@ export class PlayerStateService {
         } catch (error) {
             console.error('Error moving train:', error);
             return null;
+        } finally {
+            this.endTrainAction();
         }
     }
 
@@ -587,6 +621,7 @@ export class PlayerStateService {
             return false;
         }
 
+        this.beginTrainAction();
         try {
             const response = await authenticatedFetch(`${config.apiBaseUrl}/api/players/undo-last-action`, {
                 method: 'POST',
@@ -664,6 +699,8 @@ export class PlayerStateService {
         } catch (error) {
             console.error('Error undoing last action:', error);
             return false;
+        } finally {
+            this.endTrainAction();
         }
     }
 

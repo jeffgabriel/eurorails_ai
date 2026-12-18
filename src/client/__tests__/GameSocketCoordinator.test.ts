@@ -28,6 +28,11 @@ jest.mock('../lobby/store/game.store', () => ({
   },
 }));
 
+const mockDemandMarks = { load: jest.fn(), receive: jest.fn() };
+jest.mock('../lobby/store/demandMarks.store', () => ({
+  useDemandMarksStore: { getState: () => mockDemandMarks },
+}));
+
 jest.mock('../lobby/shared/socket', () => ({
   socketService: {
     ensureConnected: jest.fn(),
@@ -43,6 +48,7 @@ jest.mock('../lobby/shared/socket', () => ({
     onEventEffectExpired: jest.fn(),
     onActiveEffects: jest.fn(),
     onAutoRunStatus: jest.fn(() => jest.fn()),
+    onDemandMarksUpdated: jest.fn(() => jest.fn()),
     onAnyEvent: jest.fn(() => jest.fn()),
     onReconnected: jest.fn(() => jest.fn()),
     onSeqGap: jest.fn(() => jest.fn()),
@@ -244,6 +250,48 @@ describe('GameSocketCoordinator', () => {
       handler({ patch: {}, serverSeq: 1 });
 
       expect(deps.onApplySpriteUpdates).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the local player\'s other devices (#380)', () => {
+    const BERLIN = { x: 1, y: 1, row: 24, col: 52 };
+    const trainAt = (position: typeof BERLIN): Player =>
+      ({ ...createPlayer('p1'), trainState: { ...createPlayer('p1').trainState, position } });
+
+    beforeEach(() => {
+      gameStateService.setPlayerStateService(playerStateService);
+      (playerStateService as any).localPlayerId = 'p1';
+    });
+
+    it('moves the local train\'s sprite when the server has it somewhere else', async () => {
+      await coordinator.start(deps);
+      const handler = getLastCall(socketService.onPatch as jest.Mock)[0];
+
+      handler({ patch: { players: [trainAt(BERLIN)] }, serverSeq: 1 });
+
+      expect(deps.onApplySpriteUpdates).toHaveBeenCalledWith([
+        { playerId: 'p1', x: 240, y: 520, row: 24, col: 52 },
+      ]);
+      expect(gameStateService.getGameState().players[0].trainState.position).toEqual(BERLIN);
+    });
+
+    it('leaves the sprite alone when the train is where this device has it', async () => {
+      gameStateService.getGameState().players[0].trainState.position = { ...BERLIN };
+      await coordinator.start(deps);
+      const handler = getLastCall(socketService.onPatch as jest.Mock)[0];
+
+      handler({ patch: { players: [trainAt(BERLIN)] }, serverSeq: 1 });
+
+      expect(deps.onApplySpriteUpdates).not.toHaveBeenCalled();
+    });
+
+    it('passes on demands checked on another device', async () => {
+      await coordinator.start(deps);
+      const handler = getLastCall(socketService.onDemandMarksUpdated as jest.Mock)[0];
+
+      handler({ gameId: 'game-1', marks: { 17: 2 } });
+
+      expect(mockDemandMarks.receive).toHaveBeenCalledWith('game-1', { 17: 2 });
     });
   });
 
