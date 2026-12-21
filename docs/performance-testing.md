@@ -332,6 +332,24 @@ whole map is in view unless a second, low-detail copy is added as well.
 Placement is unchanged: the map is sized with `setDisplaySize` from
 `MAP_BACKGROUND_CALIBRATION`, which does not depend on the texture size.
 
+In-browser numbers from the PR #412 deploy (which also has #398), recorded by
+hand on 2026-12-21. The map lined up with mileposts, cities and track on a
+phone and looked right.
+
+| Measure | Baseline | After phase 1 | After #398 and #399 |
+| --- | ---: | ---: | ---: |
+| Lighthouse: Performance score | 60 | 60 | 61 |
+| Lighthouse: First Contentful Paint | 0.8 s | 0.5 s | 0.3 s |
+| Lighthouse: Largest Contentful Paint | 0.8 s | 0.5 s | 0.3 s |
+| Lighthouse: Total Blocking Time | 3,840 ms | 7,060 ms | 6,800 ms |
+| Heap snapshot size | 463 MB (7,836,112 objects) | 297 MB (8,003,917 objects) | 296 MB (7,963,689 objects) |
+| Task Manager: Memory footprint | 840 MB | 853 MB | 690 MB |
+| Task Manager: GPU memory (tab row) | 32.2 MB | 62 MB | 15.8 MB |
+
+The art changes took 163 MB off the tab's memory footprint. Blocking time and
+the heap are unchanged, as expected: both come from JavaScript run at game
+start, and the 296 MB heap is now the largest part of the footprint.
+
 ## Changing art
 
 Source PNGs live in `art-src/`; the game loads the WebP files in
