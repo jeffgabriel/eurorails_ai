@@ -32,6 +32,7 @@ import type { RefreshSpriteUpdate } from "../services/PlayerStateService";
 import { BotTurnPresenter, BotTurnCompletePayload, BotDisplay } from "../components/BotTurnPresenter";
 import { diag } from "../utils/deviceDiagnostics";
 import { gameLoadErrorMessage } from "../utils/gameLoadErrors";
+import { markLoad, reportAfterFirstFrame } from "../utils/loadPerformance";
 
 export class GameScene extends Phaser.Scene {
   // Main containers
@@ -193,6 +194,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   preload() {
+    // preload() only queues files; the loader's "complete" event is the real end.
+    markLoad("preload-start");
+    this.load.once("complete", () => markLoad("preload-end"));
+
     this.load.svg("ferry-port", "/assets/ferry-port.svg", { scale: 0.05 });
     this.load.image("demand-template", "/assets/demand.png");
     this.load.image("world-map", "/assets/map.png");
@@ -614,6 +619,10 @@ export class GameScene extends Phaser.Scene {
 
       this.loadsReferencePanel?.layout();
     });
+
+    // The board is built: the next rendered frame is the first complete one.
+    // With ?diag=1 this also reports load timings and texture memory.
+    reportAfterFirstFrame(this.game);
   }
 
   private createSettingsButton(): Phaser.GameObjects.Container {
