@@ -175,6 +175,10 @@ describe('loadPerformance', () => {
       expect(game.events.once).toHaveBeenCalledWith('postrender', expect.any(Function));
       expect(collectLoadTimings().marks['first-frame']).toBeNull();
 
+      // A scene restart before the frame renders must not add a second listener.
+      reportAfterFirstFrame(game);
+      expect(game.events.once).toHaveBeenCalledTimes(1);
+
       listeners[0]();
       expect(collectLoadTimings().marks['first-frame']).not.toBeNull();
       expect(_getStateForTests().queue.filter((e) => e.ev === 'textureTotal')).toHaveLength(1);

@@ -94,6 +94,8 @@ export interface PerfGameLike {
 }
 
 const markTimes = new Map<LoadMark, number>();
+/** True from the first reportAfterFirstFrame call on, so only one listener is ever registered. */
+let firstFrameRequested = false;
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
@@ -225,10 +227,10 @@ export function reportLoadPerformance(game: PerfGameLike): void {
  * Call once the board has been built.
  */
 export function reportAfterFirstFrame(game: PerfGameLike): void {
-  if (markTimes.has('first-frame') || !game.events) return;
+  if (firstFrameRequested || !game.events) return;
+  firstFrameRequested = true;
   // 'postrender' is Phaser.Core.Events.POST_RENDER
   game.events.once('postrender', () => {
-    if (markTimes.has('first-frame')) return;
     markLoad('first-frame');
     reportLoadPerformance(game);
   });
@@ -237,4 +239,5 @@ export function reportAfterFirstFrame(game: PerfGameLike): void {
 /** Forget all recorded milestones (tests only). */
 export function _resetLoadPerformanceForTests(): void {
   markTimes.clear();
+  firstFrameRequested = false;
 }
