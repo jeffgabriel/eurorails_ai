@@ -244,9 +244,8 @@ their memory grows with the window: 4.8 MB each at 1512 x 828.
 | Largest Contentful Paint | 0.8 s |
 | Total Blocking Time | 3,840 ms |
 
-Run on production on 2026-12-21. Whether the run was Desktop or Mobile, and
-whether it reached the game or stopped at the login page, was not noted; check
-both before comparing a later run against these.
+Run on production on 2026-12-21, Desktop mode, on the game URL; the report's
+screenshots show the game board, so the numbers cover the full game load.
 
 Run details to note with the numbers: date, Chrome version, machine, connection,
 and the commit of the build tested.
