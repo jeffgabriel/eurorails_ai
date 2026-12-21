@@ -32,8 +32,22 @@ COPY configuration/ ./configuration/
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 ENV VITE_SOCKET_URL=${VITE_SOCKET_URL}
 
-# Build the application
-RUN npm run build
+# Build the server
+RUN npm run build:server
+
+# Build the client in production mode (minified, no eval source maps).
+# NODE_ENV is set for this command only: Railway's NODE_ENV does not reach the
+# build (only ARG-declared names do), and setting it before `npm ci` above would
+# skip the devDependencies the build needs (webpack, ts-loader).
+RUN NODE_ENV=production npm run build:client
+
+# Fail the image build if the client came out as a development bundle.
+# webpack opens every development-mode script with this devtool warning.
+RUN if grep -l "devtool has been used" dist/client/*.js; then \
+      echo "ERROR: dist/client is a webpack development build (files listed above)." >&2; \
+      echo "The client must be built with NODE_ENV=production." >&2; \
+      exit 1; \
+    fi
 
 # Stage 2: Production
 # Using latest 24-alpine to get security updates

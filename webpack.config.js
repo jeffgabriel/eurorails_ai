@@ -162,7 +162,9 @@ module.exports = {
       }
     ]
   },
-  devtool: originalNodeEnv === 'production' ? 'source-map' : 'eval-source-map',
+  // Production: write .map files but do not reference them from the scripts, so
+  // browsers never download them. Development: fast rebuilds, eval-wrapped modules.
+  devtool: originalNodeEnv === 'production' ? 'hidden-source-map' : 'eval-source-map',
   cache: {
     type: 'filesystem',
     buildDependencies: {
