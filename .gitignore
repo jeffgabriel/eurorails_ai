@@ -47,3 +47,6 @@ test-results/
 # SQLite databases
 *.db
 .compounds/
+
+# Art conversion review page (scripts/convertArt.ts)
+art-review/

@@ -1,8 +1,10 @@
 import "phaser";
 import { Player, TrainType, TRAIN_PROPERTIES } from "../../shared/types/GameTypes";
 import { LoadType } from "../../shared/types/LoadTypes";
+import { artScale } from "../config/artAssets";
 
 /** Scale applied to the full-size train card images. */
+/** Card scale relative to the 1024 x 1536 source art; load slot positions use the same units. */
 const CARD_SCALE = 0.165;
 
 /**
@@ -59,7 +61,7 @@ export class TrainCard {
     const trainType = player.trainType.toLowerCase().replace(/[\s_-]+/g, '');
     this.trainCard = scene.add.image(0, 0, `train_card_${trainType}`);
     this.trainCard.setOrigin(0, 0);
-    this.trainCard.setScale(CARD_SCALE);
+    this.trainCard.setScale(artScale('trainCard', CARD_SCALE));
 
     // ContainerLite's local (0,0) behaves like a center point; our card layout math
     // assumes (0,0) is top-left. Shift everything by (-w/2, -h/2) to reconcile.

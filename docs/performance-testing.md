@@ -250,6 +250,56 @@ screenshots show the game board, so the numbers cover the full game load.
 Run details to note with the numbers: date, Chrome version, machine, connection,
 and the commit of the build tested.
 
+## Results after each change
+
+### After phase 1 (#396, #397)
+
+Production on 2026-12-21, recorded by hand, cold load.
+
+| Measure | Baseline | After phase 1 |
+| --- | ---: | ---: |
+| Lighthouse: Performance score | 60 | 60 |
+| Lighthouse: First Contentful Paint | 0.8 s | 0.5 s |
+| Lighthouse: Largest Contentful Paint | 0.8 s | 0.5 s |
+| Lighthouse: Total Blocking Time | 3,840 ms | 7,060 ms |
+| Heap snapshot size | 463 MB (7,836,112 objects) | 297 MB (8,003,917 objects) |
+| Task Manager: Memory footprint | 840 MB | 853 MB |
+| Task Manager: GPU memory (tab row) | 32.2 MB | 62 MB |
+
+The score did not move because blocking time dominates it, and blocking time
+comes from work on the main thread during game start, not from download size.
+The heap still holds about 8 million objects. Neither is addressed by the art
+issues (#398 – #402).
+
+### After #398 (art as WebP at display size)
+
+Measured from the files with `scripts/convertArt.ts`; `map.png` is unchanged.
+"Before" is what production served. Stray marks beside the six `train_<colour>`
+pawns were also removed from the source PNGs.
+
+| Group | Files | Network before (bytes) | Network after (bytes) | Size after (px) | Texture memory before | after |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| Train cards | 4 | 12,789,905 | 165,050 | 384 x 576 | 24.0 MB | 3.4 MB |
+| `demand` | 1 | 1,781,736 | 9,878 | 384 x 576 | 6.0 MB | 0.8 MB |
+| `train_12_<colour>` | 6 | 3,446,327 | 27,250 | about 139 x 121 | 9.6 MB | 0.4 MB |
+| `crayon_<colour>` | 6 | 1,582,969 | 52,106 | about 77 x 312 | 3.4 MB | 0.5 MB |
+| `train_<colour>` | 6 | 946,049 | 46,944 | about 105 x 169 | 2.5 MB | 0.4 MB |
+| Loads reference pages | 2 | 938,247 | 310,044 | unchanged | 6.3 MB | 6.3 MB |
+| **Total** | **25** | **21,485,233 (20.49 MB)** | **611,272 (0.58 MB)** | | **51.8 MB** | **11.9 MB** |
+
+In-browser numbers (`perf.textureTotal`, Task Manager, Lighthouse) are still to
+be taken from the PR deploy.
+
+## Changing art
+
+Source PNGs live in `art-src/`; the game loads the WebP files in
+`public/assets/`. Sizes are set per group in `src/client/config/artAssets.ts`.
+
+1. Add or replace the PNG in `art-src/` (and list a new file in `artAssets.ts`).
+2. Run `npx ts-node scripts/convertArt.ts` (needs `cwebp`: `brew install webp`).
+3. Open `art-review/index.html` and compare original against converted.
+4. Commit the PNG and the `.webp`.
+
 ## Checking static files without a browser
 
 No sign-in is needed to see what a deployed build serves:

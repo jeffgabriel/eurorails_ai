@@ -5,6 +5,7 @@ import {
   TRAIN_PROPERTIES,
 } from "../../shared/types/GameTypes";
 import { PlayerStateService } from "../services/PlayerStateService";
+import { artScale } from "../config/artAssets";
 
 /**
  * Callback type for train sprite interaction events.
@@ -123,6 +124,14 @@ export class TrainSpriteManager {
   }
 
   /**
+   * Scale for a pawn texture. The train_12_* source art is larger than the
+   * train_* art, so it is drawn at half the scale.
+   */
+  private static pawnScale(spritePrefix: string): number {
+    return spritePrefix === "train_12" ? artScale("pawn12", 0.05) : artScale("pawn", 0.1);
+  }
+
+  /**
    * Create a new train sprite for a player.
    */
   private createTrainSprite(
@@ -139,8 +148,7 @@ export class TrainSpriteManager {
     const trainSprite = this.scene.add.image(x, y, trainTexture);
 
     // Pawn sprite sizing: train_12_* art is visually larger, so scale it down.
-    const baseScale = 0.1;
-    const desiredScale = spritePrefix === "train_12" ? baseScale * 0.5 : baseScale;
+    const desiredScale = TrainSpriteManager.pawnScale(spritePrefix);
     trainSprite.setScale(desiredScale);
 
     this.trainContainer.add(trainSprite);
@@ -238,9 +246,7 @@ export class TrainSpriteManager {
       const trainProps = TRAIN_PROPERTIES[player.trainType];
       const spritePrefix = trainProps ? trainProps.spritePrefix : "train";
       const desiredTexture = `${spritePrefix}_${trainColor}`;
-      const baseScale = 0.1;
-      const desiredScale =
-        spritePrefix === "train_12" ? baseScale * 0.5 : baseScale;
+      const desiredScale = TrainSpriteManager.pawnScale(spritePrefix);
 
       // Update texture if different
       if ((sprite as any).texture?.key !== desiredTexture) {

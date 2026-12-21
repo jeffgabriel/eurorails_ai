@@ -4,6 +4,7 @@ import { GameStateService } from "../services/GameStateService";
 import { MapRenderer } from "./MapRenderer";
 import { TrainInteractionManager } from "./TrainInteractionManager";
 import { UI_FONT_FAMILY } from "../config/uiFont";
+import { artScale } from "../config/artAssets";
 import { TrackDrawingManager } from "./TrackDrawingManager";
 import { CameraController } from "./CameraController";
 import { useGameStore } from "../lobby/store/game.store";
@@ -291,7 +292,7 @@ export class PlayerHandDisplay {
           this.STATUS_BAR_HEIGHT / 2,
           `train_card_${trainType}`
         );
-        miniTrain.setScale(0.08);
+        miniTrain.setScale(artScale("trainCard", 0.08));
         miniTrain.setOrigin(0.5, 0.5);
         statusBar.add(miniTrain);
       } catch (error) {
