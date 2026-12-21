@@ -203,7 +203,7 @@ export class GameScene extends Phaser.Scene {
     // Card, pawn and crayon art is WebP converted from art-src/ by scripts/convertArt.ts.
     this.load.svg("ferry-port", assetUrl("/assets/ferry-port.svg"), { scale: 0.05 });
     this.load.image("demand-template", assetUrl("/assets/demand.webp"));
-    this.load.image("world-map", assetUrl("/assets/map.png"));
+    this.load.image("world-map", assetUrl("/assets/map.webp"));
     // Static "loads at cities" reference pages (slideout UI)
     this.load.image("loads-reference-page-1", assetUrl("/assets/rules_loads_1.webp"));
     this.load.image("loads-reference-page-2", assetUrl("/assets/load_rules_2.webp"));

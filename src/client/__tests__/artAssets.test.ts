@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { ART_GROUPS, ArtGroupName, artScale } from '../config/artAssets';
+import { ART_GROUPS, ArtGroupName, MAP_ART, artScale } from '../config/artAssets';
 
 const ASSETS_DIR = path.resolve(__dirname, '../../../public/assets');
 const SOURCE_DIR = path.resolve(__dirname, '../../../art-src');
@@ -13,6 +13,11 @@ function webpWidth(filePath: string): number {
   if (format === 'VP8X') return 1 + header.readUIntLE(24, 3);
   if (format === 'VP8L') return 1 + (header.readUInt16LE(21) & 0x3fff);
   return header.readUInt16LE(26) & 0x3fff;
+}
+
+/** Read a lossy (VP8) WebP file's pixel height. */
+function webpHeight(filePath: string): number {
+  return fs.readFileSync(filePath).subarray(0, 30).readUInt16LE(28) & 0x3fff;
 }
 
 function pngWidth(filePath: string): number {
@@ -45,5 +50,14 @@ describe('artAssets', () => {
   it.each(groupNames)('should ship %s art at no less than its largest drawn size', (groupName) => {
     const group = ART_GROUPS[groupName];
     expect(group.shrink).toBeGreaterThanOrEqual(group.maxDrawnScale);
+  });
+
+  it('should ship the map at the configured size, within the texture limit of every device', () => {
+    const shipped = path.join(ASSETS_DIR, `${MAP_ART.name}.webp`);
+    const sourceWidth = pngWidth(path.join(SOURCE_DIR, `${MAP_ART.name}.png`));
+
+    expect(webpWidth(shipped)).toBe(Math.round(sourceWidth * MAP_ART.shrink));
+    expect(webpWidth(shipped)).toBeLessThanOrEqual(MAP_ART.maxTextureSide);
+    expect(webpHeight(shipped)).toBeLessThanOrEqual(MAP_ART.maxTextureSide);
   });
 });

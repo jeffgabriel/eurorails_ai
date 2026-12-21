@@ -72,6 +72,26 @@ export const ART_GROUPS: Record<ArtGroupName, ArtGroup> = {
 };
 
 /**
+ * The world map background. It is placed with `setDisplaySize`, so its drawn
+ * size does not depend on the texture size and no scale needs converting.
+ *
+ * Unlike the other art it ships below its largest drawn size: at the maximum
+ * camera zoom (2x) the map covers 6520 x 5401 screen pixels, more than the
+ * 5290 x 4109 source and more than the 4096 px texture limit of some devices.
+ * It is shipped at one texture pixel per screen pixel at 1x zoom instead.
+ */
+export const MAP_ART = {
+  /** File name without extension, as found in `art-src/` and `public/assets/`. */
+  name: 'map',
+  /** Shipped size divided by source size: 5290 x 4109 becomes 3260 x 2532. */
+  shrink: 0.6163,
+  /** Screen size of the whole map at the maximum camera zoom; used by the review page. */
+  drawnAtMaxZoom: { width: 6520, height: 5401 },
+  /** Largest texture side that every supported device accepts. */
+  maxTextureSide: 4096,
+} as const;
+
+/**
  * Convert a scale written for the source PNG's size into the scale to apply
  * to the shipped texture, so the image is drawn at the same size as before.
  */

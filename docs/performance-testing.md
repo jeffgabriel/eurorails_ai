@@ -312,6 +312,44 @@ the phone's texture memory (#399).
 Still to be taken from the PR deploy on desktop: cold-load transferred, Chrome
 Task Manager and Lighthouse.
 
+### After #399 (map at 3260 x 2532, WebP)
+
+Design check: the map is drawn 3260 x 2701 px at 1x camera zoom and 6520 x 5401
+at the 2x maximum, so the 5290 x 4109 source was already stretched at full
+zoom. The art is flat colour with thin lines and no text, and holds up when
+enlarged. One smaller image was chosen over tiles: tiles save nothing when the
+whole map is in view unless a second, low-detail copy is added as well.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Size (px) | 5290 x 4109 | 3260 x 2532 |
+| Network | 2,116,887 bytes (PNG) | 289,582 bytes (WebP, quality 90) |
+| Estimated texture memory | 82.9 MB | 31.5 MB |
+| Textures over 4096 px | `world-map` | none |
+| Texture pixels per screen pixel at 1x zoom | 1.62 | 1.00 |
+| Same at 2x zoom (maximum) | 0.81 | 0.50 |
+
+Placement is unchanged: the map is sized with `setDisplaySize` from
+`MAP_BACKGROUND_CALIBRATION`, which does not depend on the texture size.
+
+In-browser numbers from the PR #412 deploy (which also has #398), recorded by
+hand on 2026-12-21. The map lined up with mileposts, cities and track on a
+phone and looked right.
+
+| Measure | Baseline | After phase 1 | After #398 and #399 |
+| --- | ---: | ---: | ---: |
+| Lighthouse: Performance score | 60 | 60 | 61 |
+| Lighthouse: First Contentful Paint | 0.8 s | 0.5 s | 0.3 s |
+| Lighthouse: Largest Contentful Paint | 0.8 s | 0.5 s | 0.3 s |
+| Lighthouse: Total Blocking Time | 3,840 ms | 7,060 ms | 6,800 ms |
+| Heap snapshot size | 463 MB (7,836,112 objects) | 297 MB (8,003,917 objects) | 296 MB (7,963,689 objects) |
+| Task Manager: Memory footprint | 840 MB | 853 MB | 690 MB |
+| Task Manager: GPU memory (tab row) | 32.2 MB | 62 MB | 15.8 MB |
+
+The art changes took 163 MB off the tab's memory footprint. Blocking time and
+the heap are unchanged, as expected: both come from JavaScript run at game
+start, and the 296 MB heap is now the largest part of the footprint.
+
 ## Changing art
 
 Source PNGs live in `art-src/`; the game loads the WebP files in

@@ -226,7 +226,7 @@ export const mapConfig: MapConfig = {
 
 export { majorCityGroups };
 
-// Calibration knobs for the `public/assets/map.png` world background.
+// Calibration knobs for the world background (`art-src/map.png`, shipped as `public/assets/map.webp`).
 // These are in world units (same coordinate space as GridPoint.x/y).
 export const MAP_BACKGROUND_CALIBRATION = {
   // Background transform with board calibration baked in (so board can stay untransformed for input hit-testing)
