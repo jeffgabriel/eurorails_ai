@@ -17,6 +17,7 @@ import { authenticatedFetch } from "../services/authenticatedFetch";
 import { config } from "../config/apiConfig";
 import { ActiveEffectSummary } from "../../shared/types/EventCard";
 import { diag } from "../utils/deviceDiagnostics";
+import { artScale } from "../config/artAssets";
 import {
   clampPanelScrollLeft,
   isPanelWiderThanScreen,
@@ -464,7 +465,7 @@ export class PlayerHandScene extends Phaser.Scene {
 
     // Update crayon drawing mode visuals without recreating the whole UI.
     if (this.crayonButtonImage) {
-      this.crayonButtonImage.setScale(this.isDrawingMode ? 0.18 : 0.15);
+      this.crayonButtonImage.setScale(artScale("crayon", this.isDrawingMode ? 0.18 : 0.15));
     }
     if (this.crayonHighlightCircle) {
       this.crayonHighlightCircle.setVisible(this.isDrawingMode);
@@ -709,7 +710,7 @@ export class PlayerHandScene extends Phaser.Scene {
         });
 
         const texKey = this.trainTypeToCardKey(opt.targetTrainType);
-        const cardImg = this.add.image(0, 0, texKey).setScale(0.1);
+        const cardImg = this.add.image(0, 0, texKey).setScale(artScale("trainCard", 0.1));
         cardImg.setAlpha(opt.enabled ? 1.0 : 0.35);
         cardImg.setInteractive({ useHandCursor: opt.enabled });
         if (opt.enabled) {
@@ -2291,7 +2292,7 @@ export class PlayerHandScene extends Phaser.Scene {
 
     const crayonButton = this.add
       .image(0, 0, crayonTexture)
-      .setScale(this.isDrawingMode ? 0.18 : 0.15)
+      .setScale(artScale("crayon", this.isDrawingMode ? 0.18 : 0.15))
       .setAlpha(isLocalPlayerActive ? 1.0 : 0.4)
       .setInteractive({ useHandCursor: isLocalPlayerActive && canEnterDrawingMode }).setName(`crayon-button`);
     this.crayonButtonImage = crayonButton;
@@ -2307,12 +2308,12 @@ export class PlayerHandScene extends Phaser.Scene {
       crayonButton
         .on("pointerover", () => {
           if (!this.isDrawingMode) {
-            crayonButton.setScale(0.17);
+            crayonButton.setScale(artScale("crayon", 0.17));
           }
         })
         .on("pointerout", () => {
           if (!this.isDrawingMode) {
-            crayonButton.setScale(0.15);
+            crayonButton.setScale(artScale("crayon", 0.15));
           }
         })
         .on("pointerdown", (pointer: Phaser.Input.Pointer) => {

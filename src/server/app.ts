@@ -45,7 +45,7 @@ mountStaticFiles(app, {
 
 // Test route to verify assets are accessible
 app.get('/test-asset', async (req, res) => {
-  const assetPath = path.join(__dirname, '../../public/assets/demand.png');
+  const assetPath = path.join(__dirname, '../../public/assets/demand.webp');
   
   try {
     // Use async fs.access instead of synchronous existsSync

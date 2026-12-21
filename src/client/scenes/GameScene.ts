@@ -34,6 +34,7 @@ import { diag } from "../utils/deviceDiagnostics";
 import { gameLoadErrorMessage } from "../utils/gameLoadErrors";
 import { markLoad, reportAfterFirstFrame } from "../utils/loadPerformance";
 import { assetUrl } from "../utils/assetUrl";
+import { ART_COLORS, TRAIN_CARD_NAMES } from "../config/artAssets";
 
 export class GameScene extends Phaser.Scene {
   // Main containers
@@ -199,31 +200,25 @@ export class GameScene extends Phaser.Scene {
     markLoad("preload-start");
     this.load.once("complete", () => markLoad("preload-end"));
 
+    // Card, pawn and crayon art is WebP converted from art-src/ by scripts/convertArt.ts.
     this.load.svg("ferry-port", assetUrl("/assets/ferry-port.svg"), { scale: 0.05 });
-    this.load.image("demand-template", assetUrl("/assets/demand.png"));
+    this.load.image("demand-template", assetUrl("/assets/demand.webp"));
     this.load.image("world-map", assetUrl("/assets/map.png"));
     // Static "loads at cities" reference pages (slideout UI)
-    this.load.image("loads-reference-page-1", assetUrl("/assets/rules_loads_1.png"));
-    this.load.image("loads-reference-page-2", assetUrl("/assets/load_rules_2.png"));
+    this.load.image("loads-reference-page-1", assetUrl("/assets/rules_loads_1.webp"));
+    this.load.image("loads-reference-page-2", assetUrl("/assets/load_rules_2.webp"));
 
     // Preload crayon images for each player color
-    const colors = ["red", "blue", "green", "yellow", "black", "brown"];
-    colors.forEach((color) => {
-      this.load.image(`crayon_${color}`, assetUrl(`/assets/crayon_${color}.png`));
+    ART_COLORS.forEach((color) => {
+      this.load.image(`crayon_${color}`, assetUrl(`/assets/crayon_${color}.webp`));
       // Load both regular and fast/heavy train images
-      this.load.image(`train_${color}`, assetUrl(`/assets/train_${color}.png`));
-      this.load.image(`train_12_${color}`, assetUrl(`/assets/train_12_${color}.png`));
+      this.load.image(`train_${color}`, assetUrl(`/assets/train_${color}.webp`));
+      this.load.image(`train_12_${color}`, assetUrl(`/assets/train_12_${color}.webp`));
     });
 
     // Load train card images for each train type
-    const trainTypes = [
-      "freight",
-      "fastfreight",
-      "heavyfreight",
-      "superfreight",
-    ];
-    trainTypes.forEach((type) => {
-      this.load.image(`train_card_${type}`, assetUrl(`/assets/${type}.png`));
+    TRAIN_CARD_NAMES.forEach((type) => {
+      this.load.image(`train_card_${type}`, assetUrl(`/assets/${type}.webp`));
     });
 
     // Load SVG files for loads
