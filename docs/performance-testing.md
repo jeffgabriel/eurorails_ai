@@ -57,10 +57,11 @@ server log as `perf.*` diagnostics entries
 | `perf.textureTotal` | `count`, `totalBytes`, `totalMB`, `oversized` | Every texture in `game.textures`; `oversized` lists textures with a side above 4096 px |
 | `perf.textures` | `list[]` of `key`, `w`, `h`, `bytes` | The per-texture list, largest first, 20 per entry |
 
-Texture bytes are an estimate: width x height x 4. They leave out text objects,
-which each hold a canvas outside the texture manager, and anything the browser
-allocates on top (mipmaps, decoded image copies). Use Chrome Task Manager for
-the real total.
+Texture bytes are an estimate: width x height x 4. Each text object is listed
+under a generated id at 1 x 1, whatever its real size (together they came to
+0.4 MB when the baseline was taken). The estimate also leaves out anything the
+browser allocates on top (mipmaps, decoded image copies). Use Chrome Task
+Manager for the real total.
 
 The milestones are also `performance.mark` entries named `eurorails:<milestone>`,
 so they appear in the Timings track of a DevTools Performance recording, with
@@ -139,23 +140,31 @@ gets `304 Not Modified` back (checked on `map.png`), so nothing is downloaded
 again but nothing loads without a round trip either. The totals leave out API
 calls and web fonts.
 
-### In-browser numbers (not yet recorded)
+### In-browser numbers (partly recorded)
 
-These need a signed-in browser session on a deployed build, and the `?diag=1`
-report only exists from this change onward. Record them from the deploy of the
-PR that adds this document, or from production once it has merged, and **before
-#396 or #397 deploy** — after that, production no longer shows the baseline.
+Recorded on 2026-12-21 from the PR #408 deploy (commit `f7443c79`, the same
+development bundle production serves): Chrome 153 on macOS, 1512 x 828 window,
+a new 2-player game with one bot and no track built, one warm load with
+`?diag=1`.
+
+The empty cells still need a run by hand: the cold load (cache disabled), Chrome
+Task Manager, heap snapshots and Lighthouse. Record them from a build without
+#396 and #397, which change what is being measured.
 
 | Measure | Cold load | Warm load |
 | --- | ---: | ---: |
-| Network: requests | | |
-| Network: transferred | | |
+| Network: requests | | 102 |
+| Network: transferred | | 30,600 bytes |
 | Network: resources | | |
 | Network: Finish | | |
-| `chunkLoadMs` | | |
-| `preloadMs` | | |
-| `createMs` | | |
-| `totalMs` | | |
+| `chunkLoadMs` | | 106 |
+| `preloadMs` | | 448 |
+| `createMs` | | 1,945 |
+| `totalMs` | | 2,628 |
+
+On the warm load every file was revalidated: 102 requests that each returned
+headers only. `perf.resources.fromCache` counts files served with no request at
+all, so it read 0.
 
 | Measure | After load | After 20 turns |
 | --- | ---: | ---: |
@@ -163,8 +172,28 @@ PR that adds this document, or from production once it has merged, and **before
 | Task Manager: GPU memory | | |
 | Task Manager: JavaScript memory | | |
 | Heap snapshot size | | |
-| `perf.textureTotal`: count | | |
-| `perf.textureTotal`: totalMB | | |
+| `perf.loadTimings`: heapMB | 583 | |
+| `perf.textureTotal`: count | 191 | |
+| `perf.textureTotal`: totalMB | 159.9 | |
+
+Texture memory at the first frame, by group (`oversized`: `world-map`):
+
+| Textures | Count | Size each (px) | Estimated memory |
+| --- | ---: | --- | ---: |
+| `world-map` | 1 | 5290 x 4109 | 82.9 MB |
+| `train_card_*` | 4 | 1024 x 1536 | 24.0 MB |
+| Generated map layers (`city-areas`, `ferry-connections`, `hill-points`, `land-points`, `mountain-points`) | 5 | 1512 x 828 | 24.0 MB |
+| `train_12_*` | 6 | about 695 x 608 | 9.6 MB |
+| `loads-reference-page-*` | 2 | about 573 x 1507 | 6.3 MB |
+| `demand-template` | 1 | 1024 x 1536 | 6.0 MB |
+| `crayon_*` | 6 | about 192 x 779 | 3.4 MB |
+| `train_*` | 6 | about 263 x 422 | 2.5 MB |
+| `loadtoken-*` | 29 | 102 x 102 | 1.2 MB |
+| `load-*` and `ferry-port` | 30 | 31 x 31, 40 x 40 | 0.1 MB |
+| Text objects | the rest | listed as 1 x 1 | 0.4 MB real |
+
+The generated map layers are the size of the browser window, not of the map, so
+their memory grows with the window: 4.8 MB each at 1512 x 828.
 
 | Lighthouse (desktop) | Value |
 | --- | ---: |
