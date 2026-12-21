@@ -196,13 +196,26 @@ all, so it read 0.
 
 | Measure | After load | After 20 turns |
 | --- | ---: | ---: |
-| Task Manager: Memory footprint | | |
-| Task Manager: GPU memory | | |
+| Task Manager: Memory footprint | 840 MB | about 840 MB |
+| Task Manager: GPU memory (tab row) | 32.2 MB | about 58 MB |
 | Task Manager: JavaScript memory | | |
-| Heap snapshot size | | |
+| Heap snapshot size | 463 MB (7,836,112 objects) | |
 | `perf.loadTimings`: heapMB | 583 | |
 | `perf.textureTotal`: count | 191 | |
 | `perf.textureTotal`: totalMB | 159.9 | |
+
+Notes on the memory readings (taken by hand on 2026-12-21, development bundle):
+
+- Memory footprint was read with DevTools closed, 30 seconds after a reload.
+  With DevTools open and a heap snapshot just taken, the same tab read 2.2 GB,
+  so always close DevTools first.
+- It did not grow over 20 turns.
+- The tab row's GPU memory is far below the texture estimate (159.9 MB) because
+  the textures are held by the GPU Process row, not the tab's. Compare that row
+  with the game tab open and closed for the real figure; this is not yet
+  recorded.
+- The saved heap snapshot was over 800 MB. The totals shown in DevTools are
+  enough; there is no need to save the file.
 
 Texture memory at the first frame, by group (`oversized`: `world-map`):
 
