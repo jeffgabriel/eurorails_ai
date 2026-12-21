@@ -33,6 +33,7 @@ import { BotTurnPresenter, BotTurnCompletePayload, BotDisplay } from "../compone
 import { diag } from "../utils/deviceDiagnostics";
 import { gameLoadErrorMessage } from "../utils/gameLoadErrors";
 import { markLoad, reportAfterFirstFrame } from "../utils/loadPerformance";
+import { assetUrl } from "../utils/assetUrl";
 
 export class GameScene extends Phaser.Scene {
   // Main containers
@@ -198,20 +199,20 @@ export class GameScene extends Phaser.Scene {
     markLoad("preload-start");
     this.load.once("complete", () => markLoad("preload-end"));
 
-    this.load.svg("ferry-port", "/assets/ferry-port.svg", { scale: 0.05 });
-    this.load.image("demand-template", "/assets/demand.png");
-    this.load.image("world-map", "/assets/map.png");
+    this.load.svg("ferry-port", assetUrl("/assets/ferry-port.svg"), { scale: 0.05 });
+    this.load.image("demand-template", assetUrl("/assets/demand.png"));
+    this.load.image("world-map", assetUrl("/assets/map.png"));
     // Static "loads at cities" reference pages (slideout UI)
-    this.load.image("loads-reference-page-1", "/assets/rules_loads_1.png");
-    this.load.image("loads-reference-page-2", "/assets/load_rules_2.png");
+    this.load.image("loads-reference-page-1", assetUrl("/assets/rules_loads_1.png"));
+    this.load.image("loads-reference-page-2", assetUrl("/assets/load_rules_2.png"));
 
     // Preload crayon images for each player color
     const colors = ["red", "blue", "green", "yellow", "black", "brown"];
     colors.forEach((color) => {
-      this.load.image(`crayon_${color}`, `/assets/crayon_${color}.png`);
+      this.load.image(`crayon_${color}`, assetUrl(`/assets/crayon_${color}.png`));
       // Load both regular and fast/heavy train images
-      this.load.image(`train_${color}`, `/assets/train_${color}.png`);
-      this.load.image(`train_12_${color}`, `/assets/train_12_${color}.png`);
+      this.load.image(`train_${color}`, assetUrl(`/assets/train_${color}.png`));
+      this.load.image(`train_12_${color}`, assetUrl(`/assets/train_12_${color}.png`));
     });
 
     // Load train card images for each train type
@@ -222,7 +223,7 @@ export class GameScene extends Phaser.Scene {
       "superfreight",
     ];
     trainTypes.forEach((type) => {
-      this.load.image(`train_card_${type}`, `/assets/${type}.png`);
+      this.load.image(`train_card_${type}`, assetUrl(`/assets/${type}.png`));
     });
 
     // Load SVG files for loads
@@ -230,13 +231,13 @@ export class GameScene extends Phaser.Scene {
       //loading with scale to preserve the quality of the svg.
       this.load.svg(
         `load-${loadType.toLowerCase()}`,
-        `/assets/loads/${loadType}.svg`,
+        assetUrl(`/assets/loads/${loadType}.svg`),
         { scale: 0.03 }
       );
       //load again but scaled larger for tokens as we cannot use the dynamic scaling of the svg.
       this.load.svg(
         `loadtoken-${loadType.toLowerCase()}`,
-        `/assets/loads/${loadType}.svg`,
+        assetUrl(`/assets/loads/${loadType}.svg`),
         { scale: 0.1 }
       );
     });
