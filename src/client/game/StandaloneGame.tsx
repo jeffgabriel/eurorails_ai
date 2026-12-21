@@ -1,6 +1,7 @@
 // game/StandaloneGame.tsx - React wrapper for the standalone game
 import { useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
+import { markLoad } from '../utils/loadPerformance';
 
 export function StandaloneGame() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -21,7 +22,9 @@ export function StandaloneGame() {
     }
 
     // Dynamically import and initialize the game
+    markLoad('game-chunk-requested');
     import('./index').then((gameModule) => {
+      markLoad('game-chunk-loaded');
       // Store reference to the game instance for cleanup
       gameRef.current = gameModule.game;
     }).catch(error => {
