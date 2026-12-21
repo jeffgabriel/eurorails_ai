@@ -312,6 +312,26 @@ the phone's texture memory (#399).
 Still to be taken from the PR deploy on desktop: cold-load transferred, Chrome
 Task Manager and Lighthouse.
 
+### After #399 (map at 3260 x 2532, WebP)
+
+Design check: the map is drawn 3260 x 2701 px at 1x camera zoom and 6520 x 5401
+at the 2x maximum, so the 5290 x 4109 source was already stretched at full
+zoom. The art is flat colour with thin lines and no text, and holds up when
+enlarged. One smaller image was chosen over tiles: tiles save nothing when the
+whole map is in view unless a second, low-detail copy is added as well.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Size (px) | 5290 x 4109 | 3260 x 2532 |
+| Network | 2,116,887 bytes (PNG) | 289,582 bytes (WebP, quality 90) |
+| Estimated texture memory | 82.9 MB | 31.5 MB |
+| Textures over 4096 px | `world-map` | none |
+| Texture pixels per screen pixel at 1x zoom | 1.62 | 1.00 |
+| Same at 2x zoom (maximum) | 0.81 | 0.50 |
+
+Placement is unchanged: the map is sized with `setDisplaySize` from
+`MAP_BACKGROUND_CALIBRATION`, which does not depend on the texture size.
+
 ## Changing art
 
 Source PNGs live in `art-src/`; the game loads the WebP files in

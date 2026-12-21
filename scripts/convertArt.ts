@@ -17,7 +17,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { ART_GROUPS, ArtGroup, ArtGroupName } from '../src/client/config/artAssets';
+import { ART_GROUPS, ArtGroup, ArtGroupName, MAP_ART } from '../src/client/config/artAssets';
 
 const ROOT = path.resolve(__dirname, '..');
 const SOURCE_DIR = path.join(ROOT, 'art-src');
@@ -28,7 +28,7 @@ const REVIEW_DIR = path.join(ROOT, 'art-review');
 const QUALITY = 90;
 
 interface ConvertedFile {
-  group: ArtGroupName;
+  group: ArtGroupName | 'map';
   name: string;
   sourceWidth: number;
   sourceHeight: number;
@@ -53,7 +53,7 @@ function pngSize(filePath: string): { width: number; height: number } {
   return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 }
 
-function convertFile(groupName: ArtGroupName, group: ArtGroup, name: string): ConvertedFile {
+function convertFile(groupName: ArtGroupName | 'map', group: Pick<ArtGroup, 'shrink'>, name: string): ConvertedFile {
   const sourcePath = path.join(SOURCE_DIR, `${name}.png`);
   const outputPath = path.join(OUTPUT_DIR, `${name}.webp`);
   const source = pngSize(sourcePath);
@@ -92,7 +92,49 @@ function textureBytes(width: number, height: number): number {
   return width * height * 4;
 }
 
-function reviewPage(files: ConvertedFile[]): string {
+/** Parts of the map to compare, as a fraction of its width and height. */
+const MAP_REVIEW_SPOTS: { label: string; x: number; y: number }[] = [
+  { label: 'Netherlands coast', x: 0.5, y: 0.4 },
+  { label: 'Denmark', x: 0.76, y: 0.24 },
+  { label: 'Alps and northern Italy', x: 0.63, y: 0.68 },
+];
+
+/** A window onto one spot of the map, drawn at `zoom` times its 1x screen size. */
+function mapWindow(file: string, spot: { x: number; y: number }, zoom: number, alt: string): string {
+  const width = Math.round((MAP_ART.drawnAtMaxZoom.width / 2) * zoom);
+  const height = Math.round((MAP_ART.drawnAtMaxZoom.height / 2) * zoom);
+  const view = { width: 520, height: 360 };
+  const left = Math.round(spot.x * width - view.width / 2);
+  const top = Math.round(spot.y * height - view.height / 2);
+  return `<div class="window" style="width:${view.width}px;height:${view.height}px"><img src="${file}" alt="${alt}" style="width:${width}px;height:${height}px;max-width:none;margin:-${top}px 0 0 -${left}px"></div>`;
+}
+
+function mapSection(map: ConvertedFile): string {
+  const png = `../art-src/${map.name}.png`;
+  const webp = `../public/assets/${map.name}.webp`;
+  const rows = [2, 1].map((zoom) => MAP_REVIEW_SPOTS.map((spot) => `
+      <tr>
+        <th scope="row">${spot.label}<br><small>${zoom}x zoom${zoom === 2 ? ' (maximum)' : ''}</small></th>
+        <td>${mapWindow(png, spot, zoom, `${spot.label} original at ${zoom}x zoom`)}</td>
+        <td>${mapWindow(webp, spot, zoom, `${spot.label} converted at ${zoom}x zoom`)}</td>
+      </tr>`).join('')).join('');
+  return `
+  <section>
+    <h2>map</h2>
+    <p>${map.sourceWidth} x ${map.sourceHeight} → ${map.width} x ${map.height}, ${mb(map.sourceBytes)} → ${kb(map.bytes)}.
+    Estimated texture memory ${mb(textureBytes(map.sourceWidth, map.sourceHeight))} → ${mb(textureBytes(map.width, map.height))}.
+    Each window shows part of the map at the size it has on screen.</p>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Spot</th><th>Original</th><th>WebP</th></tr></thead>
+      <tbody>${rows}
+      </tbody>
+    </table>
+    </div>
+  </section>`;
+}
+
+function reviewPage(files: ConvertedFile[], map: ConvertedFile): string {
   const totalSource = files.reduce((sum, f) => sum + f.sourceBytes, 0);
   const totalOutput = files.reduce((sum, f) => sum + f.bytes, 0);
   const totalSourceTexture = files.reduce((sum, f) => sum + textureBytes(f.sourceWidth, f.sourceHeight), 0);
@@ -149,16 +191,18 @@ function reviewPage(files: ConvertedFile[]): string {
   th[scope="row"] { font-weight: 600; white-space: nowrap; }
   small { font-weight: 400; opacity: 0.75; }
   img { display: block; }
+  .window { overflow: hidden; border: 1px solid #8886; }
   button { font: inherit; padding: 6px 12px; margin-top: 8px; }
 </style>
 </head>
 <body>
   <h1>Art conversion review</h1>
   <p>Original PNG next to the converted WebP, at the largest size the game draws each image and at twice that size.
-  Quality ${QUALITY}. ${files.length} files.</p>
-  <p><strong>Download:</strong> ${mb(totalSource)} → ${mb(totalOutput)}.
+  Quality ${QUALITY}. ${files.length} files, plus the map.</p>
+  <p><strong>Download, without the map:</strong> ${mb(totalSource)} → ${mb(totalOutput)}.
   <strong>Estimated texture memory:</strong> ${mb(totalSourceTexture)} → ${mb(totalOutputTexture)}.</p>
   <button type="button" onclick="document.body.classList.toggle('dark')">Switch light / dark background</button>
+  ${mapSection(map)}
   ${sections}
 </body>
 </html>
@@ -176,7 +220,9 @@ function main(): void {
 
   fs.mkdirSync(REVIEW_DIR, { recursive: true });
   const reviewPath = path.join(REVIEW_DIR, 'index.html');
-  fs.writeFileSync(reviewPath, reviewPage(files));
+  const map = convertFile('map', MAP_ART, MAP_ART.name);
+  fs.writeFileSync(reviewPath, reviewPage(files, map));
+  files.push(map);
 
   for (const f of files) {
     console.log(`${f.name}: ${f.sourceWidth}x${f.sourceHeight} ${f.sourceBytes} B -> ${f.width}x${f.height} ${f.bytes} B`);
