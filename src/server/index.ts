@@ -23,6 +23,7 @@ import { initializeSocketIO } from './services/socketService';
 import { initializeCleanupJobs } from './cron/cleanupJobs';
 import { moderationService } from './services/moderationService';
 import { isOriginAllowed } from './utils/corsOrigins';
+import { compressResponses, mountStaticFiles, setIndexHtmlHeaders } from './middleware/staticFiles';
 
 const app = express();
 // Resolve req.ip through the platform proxy so per-IP rate limits key on the client
@@ -52,6 +53,8 @@ app.use(cors({
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
+// Compress text responses (API JSON, scripts) — before any route or static file
+app.use(compressResponses());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(addRequestId);
@@ -71,10 +74,11 @@ app.use('/api/games', whisperRoutes);
 // Log/LLM viewers (no auth) — served only in development or with ENABLE_DEBUG_VIEWERS=true
 mountLogViewers(app);
 
-// Static file serving
-app.use(express.static(path.join(__dirname, '../../dist/client')));
-// Also serve public assets
-app.use('/assets', express.static(path.join(__dirname, '../../public/assets')));
+// Static file serving - built client files and public assets, with cache headers
+mountStaticFiles(app, {
+    clientDir: path.join(__dirname, '../../dist/client'),
+    assetsDir: path.join(__dirname, '../../public/assets'),
+});
 
 // Debug endpoint
 app.get('/api/test', (req, res) => {
@@ -224,6 +228,7 @@ app.get('*', (req, res, next) => {
     // Serve the static index.html file
     // All configuration is baked in at build time via webpack DefinePlugin
     const indexPath = path.join(__dirname, '../../dist/client/index.html');
+    setIndexHtmlHeaders(res);
     res.sendFile(indexPath, (err) => {
         if (err) {
             console.error('Error serving index.html:', err);

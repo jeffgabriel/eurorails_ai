@@ -18,6 +18,7 @@ import {
 } from './middleware/errorHandler';
 import { requestLoggingMiddleware } from './middleware/requestLogger';
 import { configureTrustProxy } from './middleware/authRateLimit';
+import { compressResponses, mountStaticFiles, setIndexHtmlHeaders } from './middleware/staticFiles';
 
 const app = express();
 // Resolve req.ip through the platform proxy so per-IP rate limits key on the client
@@ -26,6 +27,9 @@ configureTrustProxy(app);
 // Request ID middleware (must be first)
 app.use(addRequestId);
 
+// Compress text responses (API JSON, scripts) — before any route or static file
+app.use(compressResponses());
+
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -33,10 +37,11 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Request logging middleware (after body parsing)
 app.use(requestLoggingMiddleware);
 
-// Static files - serve built client files
-app.use(express.static(path.join(__dirname, '../../dist/client')));
-// Also serve public assets - try serving from root
-app.use('/assets', express.static(path.join(__dirname, '../../public/assets')));
+// Static files - built client files and public assets, with cache headers
+mountStaticFiles(app, {
+  clientDir: path.join(__dirname, '../../dist/client'),
+  assetsDir: path.join(__dirname, '../../public/assets'),
+});
 
 // Test route to verify assets are accessible
 app.get('/test-asset', async (req, res) => {
@@ -82,6 +87,7 @@ app.get('*', (req, res, next) => {
   }
 
   // For all other routes, serve the React app
+  setIndexHtmlHeaders(res);
   res.sendFile(path.join(__dirname, '../../dist/client/index.html'));
 });
 
