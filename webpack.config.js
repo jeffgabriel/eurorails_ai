@@ -1,4 +1,6 @@
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const webpack = require('webpack');
 
@@ -6,6 +8,23 @@ const webpack = require('webpack');
 const originalNodeEnv = process.env.NODE_ENV || 'development';
 // Map 'test' to 'development' for webpack mode (webpack only accepts 'development', 'production', or 'none')
 const webpackMode = originalNodeEnv === 'test' ? 'development' : originalNodeEnv;
+
+// Content hash of every file under public/assets, keyed by its URL path
+// (e.g. "/assets/map.png"). The client adds it to art URLs as ?v=<hash> so the
+// server can cache art for a year; see src/client/utils/assetUrl.ts.
+function hashAssets(dir, urlPrefix, versions = {}) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const filePath = path.join(dir, entry.name);
+    const urlPath = `${urlPrefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      hashAssets(filePath, urlPath, versions);
+    } else if (entry.isFile()) {
+      versions[urlPath] = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').slice(0, 12);
+    }
+  }
+  return versions;
+}
+const assetVersions = hashAssets(path.resolve(__dirname, 'public/assets'), '/assets');
 
 module.exports = {
   mode: webpackMode,
@@ -83,6 +102,7 @@ module.exports = {
       // Always define NODE_ENV - use originalNodeEnv for client code (preserves 'test' if set),
       // but webpack mode is used for optimization
       'process.env.NODE_ENV': JSON.stringify(originalNodeEnv),
+      __ASSET_VERSIONS__: JSON.stringify(assetVersions),
     }),
   ],
   devServer: {
