@@ -239,10 +239,14 @@ their memory grows with the window: 4.8 MB each at 1512 x 828.
 
 | Lighthouse (desktop) | Value |
 | --- | ---: |
-| Performance score | |
-| First Contentful Paint | |
-| Largest Contentful Paint | |
-| Total Blocking Time | |
+| Performance score | 60 |
+| First Contentful Paint | 0.8 s |
+| Largest Contentful Paint | 0.8 s |
+| Total Blocking Time | 3,840 ms |
+
+Run on production on 2026-12-21. Whether the run was Desktop or Mobile, and
+whether it reached the game or stopped at the login page, was not noted; check
+both before comparing a later run against these.
 
 Run details to note with the numbers: date, Chrome version, machine, connection,
 and the commit of the build tested.
