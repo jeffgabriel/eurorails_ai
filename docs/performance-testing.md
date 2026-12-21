@@ -147,20 +147,48 @@ development bundle production serves): Chrome 153 on macOS, 1512 x 828 window,
 a new 2-player game with one bot and no track built, one warm load with
 `?diag=1`.
 
-The empty cells still need a run by hand: the cold load (cache disabled), Chrome
-Task Manager, heap snapshots and Lighthouse. Record them from a build without
-#396 and #397, which change what is being measured.
+The cold-load network numbers come from a HAR file saved from production on
+the same day (Chrome, cache disabled, one game load).
+
+The empty cells still need a run by hand: cold-load timings from the `?diag=1`
+report, Chrome Task Manager, heap snapshots and Lighthouse. Record them from a
+build without #396 and #397, which change what is being measured.
 
 | Measure | Cold load | Warm load |
 | --- | ---: | ---: |
-| Network: requests | | 102 |
-| Network: transferred | | 30,600 bytes |
-| Network: resources | | |
-| Network: Finish | | |
+| Network: requests | 105 | 102 |
+| Network: transferred | 31,991,289 bytes (30.5 MB) | 30,600 bytes |
+| Network: resources | 69,032,903 bytes (65.8 MB) | |
+| Network: Finish | 9.2 s | |
 | `chunkLoadMs` | | 106 |
 | `preloadMs` | | 448 |
 | `createMs` | | 1,945 |
 | `totalMs` | | 2,628 |
+
+Cold load by type (requests, transferred, uncompressed):
+
+| Type | Requests | Transferred (bytes) | Uncompressed (bytes) |
+| --- | ---: | ---: | ---: |
+| Scripts | 7 | 8,259,670 | 45,252,784 |
+| PNG (26 art files, favicon twice) | 28 | 23,643,464 | 23,610,896 |
+| SVG (29 load icons twice, ferry port) | 59 | 81,571 | 143,780 |
+| API calls | 9 | 5,770 | 24,257 |
+| Page and websocket | 2 | 814 | 1,186 |
+
+Cold-load timeline, seconds after navigation start:
+
+| Time | Event |
+| ---: | --- |
+| 0.6 | Page loaded (`DOMContentLoaded` 0.61, `load` 0.62) |
+| 0.75 – 1.06 | Game scripts downloaded |
+| 1.97 – 2.88 | Art downloaded |
+| 3.0 | Websocket opened |
+| 7.1 – 7.5 | Tracks, load state, active effects and chat fetched |
+| 9.2 | Last request finished |
+
+Nothing was requested between 3.0 s and 7.1 s. On the PR #408 deploy the same
+stretch of `GameScene.create` took under 2 s, so that wait is worth a second
+measurement before it is treated as typical.
 
 On the warm load every file was revalidated: 102 requests that each returned
 headers only. `perf.resources.fromCache` counts files served with no request at
