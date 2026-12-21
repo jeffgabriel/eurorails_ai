@@ -287,8 +287,30 @@ pawns were also removed from the source PNGs.
 | Loads reference pages | 2 | 938,247 | 310,044 | unchanged | 6.3 MB | 6.3 MB |
 | **Total** | **25** | **21,485,233 (20.49 MB)** | **611,272 (0.58 MB)** | | **51.8 MB** | **11.9 MB** |
 
-In-browser numbers (`perf.textureTotal`, Task Manager, Lighthouse) are still to
-be taken from the PR deploy.
+`?diag=1` report from the PR #411 deploy on 2026-12-21: Chrome 159 on an
+Android phone, 411 x 692 window, warm load (92 of 97 resources from cache).
+Not comparable line for line with the desktop baseline: the five generated map
+layers are window-sized (1.1 MB each here, 4.8 MB each on the baseline window).
+
+| Measure | Baseline (desktop, warm) | PR #411 (phone, warm) |
+| --- | ---: | ---: |
+| `perf.textureTotal`: count | 191 | 191 |
+| `perf.textureTotal`: totalMB | 159.9 | 101.5 |
+| of which `world-map` | 82.9 | 82.9 |
+| of which the 25 converted files | 51.8 | 11.9 |
+| of which generated map layers | 24.0 | 5.4 |
+| `chunkLoadMs` | 106 | 142 |
+| `preloadMs` | 448 | 462 |
+| `createMs` | 1,945 | 590 |
+| `totalMs` | 2,628 | 1,401 |
+| `perf.loadTimings`: heapMB | 583 | 76 |
+
+Every converted texture loaded at its configured size (cards 384 x 576, pawns
+about 105 x 169 and 139 x 121, crayons 77 x 312). `world-map` is now 86% of
+the phone's texture memory (#399).
+
+Still to be taken from the PR deploy on desktop: cold-load transferred, Chrome
+Task Manager and Lighthouse.
 
 ## Changing art
 
