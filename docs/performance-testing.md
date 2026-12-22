@@ -423,6 +423,29 @@ On a phone the saving is smaller, since each texture was window-sized. In the
 `?diag=1` report those five keys should no longer appear in `perf.textures`.
 Not yet checked in a browser.
 
+### Final phone check (production, after #399, #401 and #402)
+
+`?diag=1` report from production on 2026-12-22: Chrome 159 on the same Android
+phone, 411 x 692 window, warm load (90 of 95 resources from cache).
+
+| Measure | PR #411 (phone, warm) | Production (phone, warm) |
+| --- | ---: | ---: |
+| `perf.textureTotal`: count | 191 | 184 |
+| `perf.textureTotal`: totalMB | 101.5 | 38.3 |
+| of which `world-map` | 82.9 | 31.5 |
+| of which generated map layers | 5.4 | 0 |
+| oversized textures (over 4096 px) | 1 (`world-map`) | 0 |
+| `chunkLoadMs` | 142 | 90 |
+| `preloadMs` | 462 | 277 |
+| `createMs` | 590 | 833 |
+| `totalMs` | 1,401 | 1,495 |
+| `perf.loadTimings`: heapMB | 76 | 47.7 |
+
+Texture memory on the phone is down 62% from the PR #411 reading. `world-map`
+is 3260 x 2532 as configured, the five generated layer keys are gone, and the
+two reference pages are gone. Warm start time is about 1.5 s in both runs; the
+difference between them is within what one run each can show.
+
 ## Changing art
 
 Source PNGs live in `art-src/`; the game loads the WebP files in
