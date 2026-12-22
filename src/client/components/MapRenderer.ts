@@ -206,21 +206,16 @@ export class MapRenderer {
       });
     }
 
-    // Convert all graphics to static textures
-    const ferryTexture = ferryConnections.generateTexture("ferry-connections");
-    const cityAreasTexture = cityAreas.generateTexture("city-areas");
-    const landPointsTexture = landPoints.generateTexture("land-points");
-    const mountainPointsTexture =
-      mountainPoints.generateTexture("mountain-points");
-    const alpinePointsTexture = alpinePoints.generateTexture("hill-points");
-
-    // Add all graphics objects to the map container in correct order
+    // Add all graphics objects to the map container in correct order.
+    // They are drawn live. Do not call generateTexture() on them here: it
+    // returns the Graphics itself, so the texture it bakes (one window-sized
+    // canvas per layer) would never be drawn.
     this.mapContainer.add([
-      ferryTexture,
-      cityAreasTexture,
-      landPointsTexture,
-      mountainPointsTexture,
-      alpinePointsTexture,
+      ferryConnections,
+      cityAreas,
+      landPoints,
+      mountainPoints,
+      alpinePoints,
       ...ferryCostsText,
       portNames,
       ferryPortIcons,
