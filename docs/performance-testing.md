@@ -384,8 +384,12 @@ Production, in a running game, same machine:
 | Lighthouse: First Contentful Paint | 0.3 s | 0.3 s |
 | Lighthouse: Largest Contentful Paint | 0.3 s | 0.3 s |
 | Lighthouse: Total Blocking Time | 6,800 ms | 0 ms |
+| Task Manager: Memory footprint | 690 MB | 284 MB |
+| Task Manager: GPU memory (tab row) | 15.8 MB | 52.9 MB |
 
-The "extension on" Lighthouse figures are the ones recorded after #399.
+The "extension on" Lighthouse and Task Manager figures are the ones recorded
+after #399. GPU memory has varied between 15.8 MB and 62 MB across runs of
+similar builds, so treat single readings of it as rough.
 
 What this means for the tables above:
 
@@ -394,11 +398,12 @@ What this means for the tables above:
   column. The 8-million-object heap and the multi-second blocking time were the
   extension's.
 - **Partly valid:** Task Manager memory footprint. The absolute values include
-  the extension; the drop from the art changes is real but was not re-measured.
+  about 400 MB of extension; the drop from the art changes is real, but there
+  is no extension-free "before" figure to measure it against.
 - **Valid:** file counts and sizes, texture estimates, and all phone numbers.
 
-Task Manager memory footprint and GPU memory with the extension off have not
-been recorded yet.
+The game's tab now uses 284 MB after a cold load, against a baseline reading of
+840 MB that included the extension.
 
 ## Changing art
 
