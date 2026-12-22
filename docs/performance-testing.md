@@ -11,7 +11,9 @@ baseline. In this document 1 MB = 1,048,576 bytes.
 Keep these the same for every run, so only the code under test changes.
 
 - **Browser:** desktop Chrome, a new Incognito window with no extensions, window
-  maximised. Note the Chrome version and the machine.
+  maximised. Note the Chrome version and the machine. Check `chrome://extensions`
+  first: an extension allowed in Incognito, or left on in a normal window, runs
+  inside the page and is counted in every number (see "Correction" below).
 - **Network:** no throttling, unless a run says otherwise. Note the connection.
 - **Site:** the deployed build under test (production, or the PR deploy). Not
   `npm run dev` — the dev server is not what players get.
@@ -364,6 +366,39 @@ start and never drawn. They are no longer loaded, and the files are removed.
 The debug and LLM transcript overlays stay in the game chunk. Both record
 events from the start of the game, so loading them on first use would need a
 buffer in front of them, to save about 60 KB of source before minification.
+
+### Correction: desktop numbers before this point included a browser extension
+
+Found on 2026-12-21. The desktop Chrome profile used for the runs above had the
+Phaser Debugger extension enabled. It injects into every page and builds a
+debug panel for each game object, all inside the page's own heap. A heap
+snapshot showed its panel library (Tweakpane, which this project does not use)
+holding most of the memory.
+
+Production, in a running game, same machine:
+
+| Measure | Extension on | Extension off |
+| --- | ---: | ---: |
+| Heap snapshot size | 383 MB (10,622,944 objects) | 53.0 MB (449,555 objects) |
+| Lighthouse: Performance score | 61 | 98 |
+| Lighthouse: First Contentful Paint | 0.3 s | 0.3 s |
+| Lighthouse: Largest Contentful Paint | 0.3 s | 0.3 s |
+| Lighthouse: Total Blocking Time | 6,800 ms | 0 ms |
+
+The "extension on" Lighthouse figures are the ones recorded after #399.
+
+What this means for the tables above:
+
+- **Not valid for the game:** every desktop heap snapshot size, `heapMB`,
+  Lighthouse score and Total Blocking Time, in the baseline and in each "after"
+  column. The 8-million-object heap and the multi-second blocking time were the
+  extension's.
+- **Partly valid:** Task Manager memory footprint. The absolute values include
+  the extension; the drop from the art changes is real but was not re-measured.
+- **Valid:** file counts and sizes, texture estimates, and all phone numbers.
+
+Task Manager memory footprint and GPU memory with the extension off have not
+been recorded yet.
 
 ## Changing art
 
