@@ -349,6 +349,21 @@ phone and looked right.
 The art changes took 163 MB off the tab's memory footprint. Blocking time and
 the heap are unchanged, as expected: both come from JavaScript run at game
 start, and the 296 MB heap is now the largest part of the footprint.
+### After #401 (unused reference pages removed)
+
+The loads panel no longer has image pages (it shows the By Resource, By City
+and Cards tabs), so `loads-reference-page-1` and `-2` were loaded at every game
+start and never drawn. They are no longer loaded, and the files are removed.
+
+| Measure | Before | After #401 |
+| --- | ---: | ---: |
+| Art files loaded at game start (WebP, map included) | 26 | 24 |
+| Art download | 900,854 bytes | 590,810 bytes (0.56 MB) |
+| Estimated texture memory of those files | 43.4 MB | 37.0 MB |
+
+The debug and LLM transcript overlays stay in the game chunk. Both record
+events from the start of the game, so loading them on first use would need a
+buffer in front of them, to save about 60 KB of source before minification.
 
 ## Changing art
 

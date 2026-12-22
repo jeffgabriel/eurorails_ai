@@ -33,10 +33,6 @@ describe('artAssets', () => {
     expect(shippedWidth * artScale('trainCard', 0.165)).toBeCloseTo(1024 * 0.165);
   });
 
-  it('should leave the scale unchanged for art shipped at source size', () => {
-    expect(artScale('loadsReference', 0.5)).toBe(0.5);
-  });
-
   it.each(groupNames)('should have a converted file at the configured size for every %s image', (groupName) => {
     const group = ART_GROUPS[groupName];
     for (const name of group.names) {

@@ -18,7 +18,7 @@ export const ART_COLORS: readonly string[] = ['red', 'blue', 'green', 'yellow', 
 /** Train card art file names (without extension), one per train type. */
 export const TRAIN_CARD_NAMES: readonly string[] = ['freight', 'fastfreight', 'heavyfreight', 'superfreight'];
 
-export type ArtGroupName = 'trainCard' | 'demandCard' | 'pawn' | 'pawn12' | 'crayon' | 'loadsReference';
+export type ArtGroupName = 'trainCard' | 'demandCard' | 'pawn' | 'pawn12' | 'crayon';
 
 export interface ArtGroup {
   /** File names without extension, as found in `art-src/` and `public/assets/`. */
@@ -61,13 +61,6 @@ export const ART_GROUPS: Record<ArtGroupName, ArtGroup> = {
     shrink: 0.4,
     drawnAt: 'hand panel, scale up to 0.18',
     maxDrawnScale: 0.18,
-  },
-  loadsReference: {
-    names: ['rules_loads_1', 'load_rules_2'],
-    // Drawn at up to full size in the loads panel, so only the format changes.
-    shrink: 1,
-    drawnAt: 'loads panel, up to full size',
-    maxDrawnScale: 1,
   },
 };
 
