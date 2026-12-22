@@ -405,6 +405,24 @@ What this means for the tables above:
 The game's tab now uses 284 MB after a cold load, against a baseline reading of
 840 MB that included the extension.
 
+### After #402 (unused generated map layers removed)
+
+`MapRenderer` baked five textures at game start (`city-areas`,
+`ferry-connections`, `hill-points`, `land-points`, `mountain-points`), each the
+size of the game window. Nothing drew them: Phaser's `generateTexture` returns
+the Graphics object, not the texture, so the live Graphics objects were what
+went on the map. The five calls are removed. The map is drawn exactly as
+before.
+
+| Measure | Before | After #402 |
+| --- | ---: | ---: |
+| Generated map layer textures | 5 | 0 |
+| Their estimated memory, desktop (1512 x 828 window) | 24.0 MB | 0 |
+
+On a phone the saving is smaller, since each texture was window-sized. In the
+`?diag=1` report those five keys should no longer appear in `perf.textures`.
+Not yet checked in a browser.
+
 ## Changing art
 
 Source PNGs live in `art-src/`; the game loads the WebP files in
