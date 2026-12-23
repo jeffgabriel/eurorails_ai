@@ -112,7 +112,7 @@ describe('SettingsScene', () => {
         scene.add = {
             text: jest.fn(chainable),
             rectangle: jest.fn(chainable),
-            container: jest.fn(() => ({ add: jest.fn(), destroy: jest.fn() })),
+            container: jest.fn(() => ({ add: jest.fn(), destroy: jest.fn(), setMask: jest.fn(), y: 0 })),
             dom: jest.fn(chainable),
             existing: jest.fn(),
         } as any;
@@ -236,6 +236,87 @@ describe('SettingsScene', () => {
             expect(labels).not.toContain('End Game');
             expect(labels).not.toContain('Delete');
             expect(labels).toContain('Back to Lobby');
+        });
+
+        it('leaves out the join code, which is only for inviting players', async () => {
+            signInAs(MEMBER_USER_ID);
+            actionResponses.GET = jsonResponse(200, stats);
+
+            await openCompletedGame();
+
+            expect(textLabels()).not.toContain('ABC123');
+        });
+
+        it('gives each player a labelled card on a phone-width screen', async () => {
+            signInAs(MEMBER_USER_ID);
+            actionResponses.GET = jsonResponse(200, stats);
+            scene.scale = { width: 412, height: 800 } as any;
+
+            await openCompletedGame();
+
+            const labels = textLabels();
+            expect(labels).toEqual(expect.arrayContaining(['🏆 Creator', 'Cash 262M', 'Cash 90M']));
+            // Every other column is labelled once per player, not once in a header.
+            expect(labels.filter((label) => label === 'Track / cost')).toHaveLength(2);
+            expect(labels.filter((label) => label === 'Fees in')).toHaveLength(2);
+            expect(labels).toEqual(expect.arrayContaining(['84 / 163M', '14', '301M', '42M', '—']));
+
+            // Nothing is drawn outside the screen.
+            const xs = (scene.add.text as jest.Mock).mock.calls.map((call) => call[0] as number);
+            expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+            expect(Math.max(...xs)).toBeLessThanOrEqual(412);
+            const tabRects = (scene.add.rectangle as jest.Mock).mock.calls.filter((call) => call[3] === 34);
+            expect(tabRects).toHaveLength(3);
+            tabRects.forEach(([x, , width]) => {
+                expect(x).toBeGreaterThanOrEqual(0);
+                expect(x + width).toBeLessThanOrEqual(412);
+            });
+        });
+
+        it('scrolls when the players do not all fit, as on a phone held sideways', async () => {
+            signInAs(MEMBER_USER_ID);
+            const sixPlayers = [0, 1, 2, 3, 4, 5].map((n) => ({
+                ...stats.players[1], playerId: `player-${n}`, name: `Player ${n}`,
+            }));
+            actionResponses.GET = jsonResponse(200, { ...stats, players: sixPlayers });
+            scene.scale = { width: 844, height: 390 } as any;
+            const maskShape = {
+                fillStyle: jest.fn(), fillRect: jest.fn(), createGeometryMask: jest.fn(() => ({})), destroy: jest.fn(),
+            };
+            scene.make = { graphics: jest.fn(() => maskShape) } as any;
+            const handlers: Record<string, (...args: any[]) => void> = {};
+            scene.input = {
+                on: jest.fn((event: string, handler: (...args: any[]) => void) => { handlers[event] = handler; }),
+                off: jest.fn(),
+            } as any;
+
+            await openCompletedGame();
+
+            const container = (scene.add.container as jest.Mock).mock.results[0].value;
+            expect(container.setMask).toHaveBeenCalled();
+            const [, maskTop, , maskHeight] = maskShape.fillRect.mock.calls[0];
+            expect(maskTop + maskHeight).toBeLessThanOrEqual(390);
+
+            // The wheel moves the content up, and stops at the end of it.
+            handlers.wheel({}, [], 0, 40);
+            expect(container.y).toBe(-40);
+            handlers.wheel({}, [], 0, 100000);
+            const endY = container.y;
+            expect(endY).toBeLessThan(-40);
+            handlers.wheel({}, [], 0, -100000);
+            expect(container.y).toBe(-0);
+
+            // A drag inside the table scrolls it too.
+            handlers.pointerdown({ x: 400, y: maskTop + 20, isDown: true });
+            handlers.pointermove({ x: 400, y: maskTop - 10, isDown: true });
+            expect(container.y).toBe(-30);
+            handlers.pointerup();
+
+            // Re-rendering drops the listeners so they do not pile up.
+            const firstWheelHandler = handlers.wheel;
+            await scene.create();
+            expect(scene.input.off).toHaveBeenCalledWith('wheel', firstWheelHandler);
+            expect(maskShape.destroy).toHaveBeenCalled();
         });
 
         it('does not fetch stats for a game in progress until the tab is opened', async () => {
