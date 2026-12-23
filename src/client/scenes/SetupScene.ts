@@ -96,8 +96,8 @@ export class SetupScene extends Phaser.Scene {
             });
 
             if (response.status === 410) {
-                // Completed/abandoned (server hides which). Show a friendly message.
-                this.showGameCompletionMessage('completed');
+                // Abandoned games cannot be opened (completed ones load view-only below).
+                this.showGameCompletionMessage('abandoned');
                 return;
             }
 
@@ -119,7 +119,8 @@ export class SetupScene extends Phaser.Scene {
                 return;
             }
 
-            // Start the actual game scenes for active/initialBuild.
+            // Start the actual game scenes for active/initialBuild, and for a
+            // completed game, which GameScene shows view-only.
             this.scene.start('GameScene', { gameState: this.gameState });
             return;
             

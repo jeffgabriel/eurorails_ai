@@ -8,6 +8,7 @@ import { db } from '../db';
 import { emitVictoryTriggered, emitGameOver, emitTieExtended, emitStatePatch } from '../services/socketService';
 import { ActiveEffectManager } from '../services/ActiveEffectManager';
 import { GameSettingsService, GameSettingsError } from '../services/gameSettingsService';
+import { GameStatsService } from '../services/gameStatsService';
 import { isUuid } from '../utils/uuid';
 
 const router = express.Router();
@@ -47,8 +48,11 @@ router.get('/:gameId', authenticateToken, async (req, res) => {
             });
         }
 
+        // A completed game still loads, read-only, for its players: every
+        // gameplay action is refused by the turn guard, which only allows
+        // 'active' (or 'initialBuild') games. An abandoned game never loads.
         const gameStatus: string = gameResult.rows[0].status;
-        if (gameStatus === 'completed' || gameStatus === 'abandoned') {
+        if (gameStatus === 'abandoned') {
             return res.status(410).json({
                 error: 'GAME_NOT_AVAILABLE',
                 details: `Game is ${gameStatus} and cannot be loaded`
@@ -83,6 +87,26 @@ router.get('/:gameId', authenticateToken, async (req, res) => {
         return res.status(500).json({ 
             error: 'Server error',
             details: error.message || 'An unexpected error occurred'
+        });
+    }
+});
+
+// Per-player participation stats (cash, track, deliveries, fees). Players of the game only.
+router.get('/:gameId/stats', authenticateToken, requireGameMembership('gameId'), async (req, res) => {
+    try {
+        const stats = await GameStatsService.getGameStats(req.params.gameId);
+        if (!stats) {
+            return res.status(404).json({
+                error: 'GAME_NOT_FOUND',
+                details: 'Game not found'
+            });
+        }
+        return res.status(200).json(stats);
+    } catch (error: unknown) {
+        console.error('Error in /:gameId/stats route:', error);
+        return res.status(500).json({
+            error: 'SERVER_ERROR',
+            details: 'An unexpected error occurred'
         });
     }
 });

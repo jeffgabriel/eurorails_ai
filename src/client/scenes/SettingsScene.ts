@@ -1,11 +1,37 @@
 import 'phaser';
 import { FullGameState, Player, PlayerColor } from '../../shared/types/GameTypes';
+import { GameStats, PlayerGameStats } from '../../shared/types/GameStats';
 import { GameScene } from './GameScene';
 import { config } from '../config/apiConfig';
 import { authenticatedFetch } from '../services/authenticatedFetch';
 import { UI_FONT_FAMILY } from '../config/uiFont';
 import { CityListDropDown } from '../components/CityListDropDown';
 import { CityListItem } from '../components/CityListDropDown';
+
+type SettingsTab = 'players' | 'stats' | 'rules';
+
+/** One column of the Stats tab's table. */
+interface StatsColumn {
+    label: string;
+    /** Share of the table width, relative to the other columns. */
+    weight: number;
+    value: (player: PlayerGameStats) => string;
+}
+
+const STATS_ROW_HEIGHT = 34;
+const STATS_NAME_MAX_LENGTH = 16;
+
+const STATS_COLUMNS: StatsColumn[] = [
+    { label: 'Cash', weight: 1, value: (p) => `${p.cash}M` },
+    { label: 'Track / cost', weight: 1.5, value: (p) => `${p.trackSections} / ${p.trackCost}M` },
+    { label: 'Loads', weight: 1, value: (p) => `${p.loadsDelivered}` },
+    { label: 'Earned', weight: 1, value: (p) => `${p.totalPayout}M` },
+    { label: 'Best', weight: 1, value: (p) => (p.highestPayout ? `${p.highestPayout.payment}M` : '—') },
+    { label: 'Fees out', weight: 1, value: (p) => `${p.feesPaid}M` },
+    { label: 'Fees in', weight: 1, value: (p) => `${p.feesReceived}M` },
+];
+/** Share of the table width given to the player name column. */
+const STATS_NAME_WEIGHT = 2.4;
 
 export class SettingsScene extends Phaser.Scene {
     private gameState: FullGameState;
@@ -20,7 +46,10 @@ export class SettingsScene extends Phaser.Scene {
     private creatorUserId?: string;
     /** Game the join code and creator were fetched for. */
     private lobbyInfoGameId?: string;
-    private activeTab: 'players' | 'rules' = 'players';
+    private activeTab: SettingsTab = 'players';
+    /** Stats for the open game, fetched the first time the Stats tab is shown. */
+    private stats?: GameStats;
+    private statsError?: string;
 
     constructor() {
         super({ key: 'SettingsScene' });
@@ -40,6 +69,17 @@ export class SettingsScene extends Phaser.Scene {
         this.joinCode = undefined;
         this.creatorUserId = undefined;
         this.lobbyInfoGameId = undefined;
+        // Stats change as the game is played; fetch them again on each open.
+        this.stats = undefined;
+        this.statsError = undefined;
+        // A finished game has nothing left to manage, so open on its stats.
+        if (this.isGameOver()) {
+            this.activeTab = 'stats';
+        }
+    }
+
+    private isGameOver(): boolean {
+        return this.gameState.status === 'completed' || this.gameState.status === 'abandoned';
     }
 
     /** The signed-in user's id (same source PlayerStateService uses). */
@@ -98,6 +138,10 @@ export class SettingsScene extends Phaser.Scene {
             }
         }
 
+        if (this.activeTab === 'stats' && !this.stats && !this.statsError) {
+            await this.loadStats();
+        }
+
         // If we're editing a player, always re-render the edit dialog so we never strand the user
         // on an empty overlay if something triggers a rerender (e.g., clicks falling through).
         if (this.editingPlayer) {
@@ -108,16 +152,36 @@ export class SettingsScene extends Phaser.Scene {
         this.showMainSettings();
     }
 
+    /** Fetch the game's stats; on failure, leave a message for the Stats tab to show. */
+    private async loadStats(): Promise<void> {
+        try {
+            const response = await authenticatedFetch(`${config.apiBaseUrl}/api/game/${this.gameState.id}/stats`);
+            if (!response.ok) {
+                throw new Error(`Stats request failed with status ${response.status}`);
+            }
+            this.stats = await response.json() as GameStats;
+        } catch (error) {
+            console.error('Failed to fetch game stats:', error);
+            this.statsError = 'Stats could not be loaded. Please try again.';
+        }
+    }
+
     private showMainSettings() {
-        // Add white background panel for settings
-        const panelWidth = 600;
+        // Add white background panel for settings. The stats table needs more
+        // room than the other tabs when the screen has it.
+        const panelWidth = this.activeTab === 'stats'
+            ? Math.min(this.scale.width - 20, 760)
+            : 600;
         const joinCodeHeight = this.joinCode ? 80 : 0;
         const tabHeaderHeight = 50;
         const citySearchHeight = 90;
+        const statsRowCount = this.stats?.players.length ?? 0;
         const contentHeight =
             this.activeTab === 'players'
                 ? (this.gameState.players.length * 60) + citySearchHeight
-                : 340;
+                : this.activeTab === 'stats'
+                    ? ((statsRowCount + 1) * STATS_ROW_HEIGHT) + 110
+                    : 340;
         const showBottomButtons = this.activeTab === 'players';
         const bottomButtonsHeight = showBottomButtons ? 160 : 0;
         const panelHeight = Math.min(
@@ -181,12 +245,17 @@ export class SettingsScene extends Phaser.Scene {
         const tabW = 140;
         const tabH = 34;
         const tabGap = 14;
-        const tabsXLeft = (this.scale.width / 2) - (tabW + tabGap / 2);
-        const tabsXRight = (this.scale.width / 2) + (tabW + tabGap / 2) - tabW;
+        const tabs: Array<{ label: string; tab: SettingsTab }> = [
+            { label: 'Players', tab: 'players' },
+            { label: 'Stats', tab: 'stats' },
+            { label: 'Rules', tab: 'rules' },
+        ];
+        const tabsTotalWidth = (tabs.length * tabW) + ((tabs.length - 1) * tabGap);
+        const tabsStartX = (this.scale.width / 2) - (tabsTotalWidth / 2);
 
         const makeTabButton = (
             label: string,
-            tab: 'players' | 'rules',
+            tab: SettingsTab,
             x: number
         ) => {
             const isActive = this.activeTab === tab;
@@ -218,8 +287,9 @@ export class SettingsScene extends Phaser.Scene {
             });
         };
 
-        makeTabButton('Players', 'players', tabsXLeft);
-        makeTabButton('Rules', 'rules', tabsXRight);
+        tabs.forEach(({ label, tab }, index) => {
+            makeTabButton(label, tab, tabsStartX + (index * (tabW + tabGap)));
+        });
 
         // Add join code display
         if (this.joinCode) {
@@ -307,7 +377,7 @@ export class SettingsScene extends Phaser.Scene {
                 }
 
                 // Delete button (creator only, never their own row, and only with more than 2 players)
-                if (isCreator && !isOwn && this.gameState.players.length > 2) {
+                if (isCreator && !isOwn && this.gameState.players.length > 2 && !this.isGameOver()) {
                     const deleteButton = this.add.rectangle(
                         rowCenter + 200,
                         y,
@@ -330,6 +400,8 @@ export class SettingsScene extends Phaser.Scene {
                     deleteButton.on('pointerdown', () => this.deletePlayer(player));
                 }
             });
+        } else if (this.activeTab === 'stats') {
+            this.renderStats(panelLeftX + 20, contentTopY, panelWidth - 40);
         } else {
             const rulesLeftX = (this.scale.width / 2) - (panelWidth / 2) + 30;
             const rulesWidth = panelWidth - 60;
@@ -376,7 +448,7 @@ export class SettingsScene extends Phaser.Scene {
             const buttonGap = 14;
             const bottomPadding = 48;
             const bottomButtons: Array<{ label: string; color: number; onClick: () => void }> = [];
-            if (this.isLocalUserCreator()) {
+            if (this.isLocalUserCreator() && !this.isGameOver()) {
                 bottomButtons.push({ label: 'End Game', color: 0xff0000, onClick: () => this.endGame() });
             }
             bottomButtons.push({
@@ -474,6 +546,108 @@ export class SettingsScene extends Phaser.Scene {
                 rect.on('pointerdown', button.onClick);
             });
         }
+    }
+
+    /** Draw the Stats tab: one row per player, then the notes under the table. */
+    private renderStats(leftX: number, topY: number, width: number): void {
+        if (!this.stats) {
+            this.add.text(
+                leftX + (width / 2),
+                topY + 40,
+                this.statsError ?? 'Stats are not available.',
+                { color: '#aa0000', fontSize: '16px', fontFamily: UI_FONT_FAMILY }
+            ).setOrigin(0.5);
+            return;
+        }
+
+        const totalWeight = STATS_COLUMNS.reduce((sum, column) => sum + column.weight, STATS_NAME_WEIGHT);
+        const unit = width / totalWeight;
+        const nameWidth = STATS_NAME_WEIGHT * unit;
+        const cellPadding = 6;
+        const headerY = topY + (STATS_ROW_HEIGHT / 2);
+
+        // Header row. Number columns are right-aligned to their right edge.
+        this.add.text(leftX + cellPadding, headerY, 'Player', {
+            color: '#444444', fontSize: '13px', fontStyle: 'bold', fontFamily: UI_FONT_FAMILY
+        }).setOrigin(0, 0.5);
+        let columnRightX = leftX + nameWidth;
+        const columnRightEdges: number[] = STATS_COLUMNS.map((column) => {
+            columnRightX += column.weight * unit;
+            this.add.text(columnRightX - cellPadding, headerY, column.label, {
+                color: '#444444', fontSize: '13px', fontStyle: 'bold', fontFamily: UI_FONT_FAMILY
+            }).setOrigin(1, 0.5);
+            return columnRightX;
+        });
+        this.add.rectangle(leftX, topY + STATS_ROW_HEIGHT, width, 1, 0x999999).setOrigin(0, 0.5);
+
+        this.stats.players.forEach((player, index) => {
+            const rowY = topY + STATS_ROW_HEIGHT + (index * STATS_ROW_HEIGHT) + (STATS_ROW_HEIGHT / 2);
+            if (index % 2 === 1) {
+                this.add.rectangle(leftX, rowY, width, STATS_ROW_HEIGHT, 0xf2f2f2).setOrigin(0, 0.5);
+            }
+
+            this.add.rectangle(
+                leftX + cellPadding + 7,
+                rowY,
+                14,
+                14,
+                parseInt(player.color.replace('#', '0x'))
+            ).setOrigin(0.5);
+
+            const shortName = player.name.length > STATS_NAME_MAX_LENGTH
+                ? `${player.name.slice(0, STATS_NAME_MAX_LENGTH - 1)}…`
+                : player.name;
+            this.add.text(
+                leftX + cellPadding + 22,
+                rowY,
+                player.isWinner ? `🏆 ${shortName}` : shortName,
+                {
+                    color: '#000000',
+                    fontSize: '15px',
+                    fontStyle: player.isWinner ? 'bold' : 'normal',
+                    fontFamily: UI_FONT_FAMILY
+                }
+            ).setOrigin(0, 0.5);
+
+            STATS_COLUMNS.forEach((column, columnIndex) => {
+                this.add.text(columnRightEdges[columnIndex] - cellPadding, rowY, column.value(player), {
+                    color: '#000000', fontSize: '15px', fontFamily: UI_FONT_FAMILY
+                }).setOrigin(1, 0.5);
+            });
+        });
+
+        const notesY = topY + ((this.stats.players.length + 1) * STATS_ROW_HEIGHT) + 14;
+        this.add.text(leftX + cellPadding, notesY, this.statsNotes(this.stats).join('\n'), {
+            color: '#444444',
+            fontSize: '14px',
+            fontFamily: UI_FONT_FAMILY,
+            wordWrap: { width: width - (cellPadding * 2), useAdvancedWrap: true }
+        }).setOrigin(0, 0);
+    }
+
+    /** The lines under the stats table: the best delivery of the game, and any bank debt. */
+    private statsNotes(stats: GameStats): string[] {
+        const notes: string[] = [];
+
+        let best: PlayerGameStats | undefined;
+        for (const player of stats.players) {
+            if (player.highestPayout && (!best?.highestPayout || player.highestPayout.payment > best.highestPayout.payment)) {
+                best = player;
+            }
+        }
+        if (best?.highestPayout) {
+            const { loadType, city, payment } = best.highestPayout;
+            notes.push(`Highest payout: ${best.name} delivered ${loadType} to ${city} for ECU ${payment}M.`);
+        }
+
+        for (const player of stats.players) {
+            if (player.debtOwed > 0) {
+                notes.push(`${player.name} owes the bank ECU ${player.debtOwed}M.`);
+            }
+        }
+
+        notes.push('Amounts are in ECU millions. Track counts sections on the board now; fees are track-use fees.');
+        return notes;
     }
 
     private showEditPlayer(player: Player) {

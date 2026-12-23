@@ -44,6 +44,8 @@ function isLoadActionResult(value: any): value is LoadActionResult {
 export class PlayerStateService {
     private localPlayerId: string | null = null;
     private localPlayer: Player | null = null;
+    /** Set once the game has ended: nobody has a turn in a finished game. */
+    private gameOver = false;
     /** Requests of this client that move the train and are not answered yet. */
     private pendingTrainActions = 0;
     /** Counts those requests, so a refresh can tell that one was made while it waited. */
@@ -162,11 +164,19 @@ export class PlayerStateService {
      * Check if local player is the currently active player
      */
     public isCurrentPlayer(currentPlayerIndex: number, players: Player[]): boolean {
-        if (!this.localPlayerId) {
+        if (this.gameOver || !this.localPlayerId) {
             return false;
         }
         const currentPlayer = players[currentPlayerIndex];
         return currentPlayer?.id === this.localPlayerId;
+    }
+
+    /**
+     * Mark the game finished (or not). While set, `isCurrentPlayer` is false for
+     * everyone, which is what turns off train, track and undo interaction.
+     */
+    public setGameOver(gameOver: boolean): void {
+        this.gameOver = gameOver;
     }
 
     /**

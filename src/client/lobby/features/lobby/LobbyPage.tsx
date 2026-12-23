@@ -100,15 +100,15 @@ export function LobbyPage() {
             throw new Error('Invalid game data');
           }
           
-          // Check if game is accessible (not abandoned or completed)
-          if (game.status === 'abandoned' || game.status === 'completed') {
+          // An abandoned game cannot be opened
+          if (game.status === 'abandoned') {
             toast.error('This game is no longer available');
             navigate('/lobby');
             return;
           }
           
-          // If game is active and not completed/abandoned, redirect to the game
-          if (game.status === 'active' || game.status === 'initialBuild') {
+          // An active game opens for play; a completed one opens view-only
+          if (game.status === 'active' || game.status === 'initialBuild' || game.status === 'completed') {
             navigate(`/game/${game.id}`);
             return;
           }
@@ -442,7 +442,8 @@ export function LobbyPage() {
                                 <TableHead className="sticky top-0 z-10 bg-background">Status</TableHead>
                                 <TableHead className="sticky top-0 z-10 bg-background">Players</TableHead>
                                 <TableHead className="sticky top-0 z-10 bg-background">Join Code</TableHead>
-                                <TableHead className="sticky top-0 z-10 bg-background text-right">Owner</TableHead>
+                                <TableHead className="sticky top-0 z-10 bg-background">Owner</TableHead>
+                                <TableHead className="sticky top-0 z-10 bg-background text-right">Action</TableHead>
                               </TableRow>
                             </TableHeader>
                             <TableBody>
@@ -464,8 +465,15 @@ export function LobbyPage() {
                                     <TableCell>{renderStatusBadge(g.status)}</TableCell>
                                     <TableCell>{g.onlineCount}/{g.playerCount} online</TableCell>
                                     <TableCell className="font-mono">{g.joinCode ?? '-'}</TableCell>
-                                    <TableCell className="text-right">
+                                    <TableCell>
                                       {g.isOwner ? <Badge variant="secondary">You</Badge> : <span className="text-muted-foreground text-sm">—</span>}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                      {g.status === 'completed' && (
+                                        <Button size="sm" variant="outline" onClick={() => navigate(`/game/${g.id}`)}>
+                                          View game
+                                        </Button>
+                                      )}
                                     </TableCell>
                                   </TableRow>
                                 );

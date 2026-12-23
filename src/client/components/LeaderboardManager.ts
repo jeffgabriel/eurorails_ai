@@ -285,6 +285,7 @@ export class LeaderboardManager {
 
     // Check if local player is active
     const isLocalPlayerActive = this.gameStateService?.isLocalPlayerActive() ?? false;
+    const isGameOver = this.gameStateService?.isGameOver() ?? false;
 
     // Add next player button
     const nextPlayerButton = this.scene.add
@@ -302,7 +303,7 @@ export class LeaderboardManager {
       .text(
         this.scene.scale.width - LEADERBOARD_WIDTH / 2 - LEADERBOARD_PADDING,
         LEADERBOARD_PADDING + 60 + this.lastPlayerSectionHeight,
-        isLocalPlayerActive ? "Next Player" : "Wait Your Turn",
+        isLocalPlayerActive ? "Next Player" : isGameOver ? "Game Over" : "Wait Your Turn",
         {
           color: "#ffffff",
           fontSize: "16px",

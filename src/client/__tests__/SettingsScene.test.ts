@@ -164,6 +164,89 @@ describe('SettingsScene', () => {
         });
     });
 
+    describe('the Stats tab', () => {
+        const stats = {
+            gameId: GAME_ID,
+            status: 'completed',
+            winnerPlayerId: 'player-creator',
+            players: [
+                {
+                    playerId: 'player-creator', name: 'Creator', color: PlayerColor.RED, isBot: false, isWinner: true,
+                    cash: 262, debtOwed: 0, trainType: 'superfreight', trackSections: 84, trackCost: 163,
+                    loadsDelivered: 14, totalPayout: 301,
+                    highestPayout: { loadType: 'Wine', city: 'Berlin', payment: 42 },
+                    feesPaid: 12, feesReceived: 20,
+                },
+                {
+                    playerId: 'player-member', name: 'Member', color: PlayerColor.BLUE, isBot: false, isWinner: false,
+                    cash: 90, debtOwed: 20, trainType: 'freight', trackSections: 30, trackCost: 55,
+                    loadsDelivered: 0, totalPayout: 0, highestPayout: null,
+                    feesPaid: 20, feesReceived: 12,
+                },
+            ],
+        };
+
+        async function openCompletedGame(): Promise<void> {
+            scene.init({ gameState: { ...makeGameState(), status: 'completed' } });
+            await scene.create();
+        }
+
+        it('opens a completed game on its stats, fetched with the token', async () => {
+            signInAs(MEMBER_USER_ID);
+            actionResponses.GET = jsonResponse(200, stats);
+
+            await openCompletedGame();
+
+            const [url, options] = actionCall();
+            expect(url).toContain(`/api/game/${GAME_ID}/stats`);
+            expect(options.headers.Authorization).toBe(`Bearer token-${MEMBER_USER_ID}`);
+
+            const labels = textLabels();
+            expect(labels).toContain('🏆 Creator');
+            expect(labels).toContain('Member');
+            expect(labels).toEqual(expect.arrayContaining(['262M', '84 / 163M', '14', '301M', '42M', '—']));
+            const notes = labels.find((label) => label.includes('Highest payout'));
+            expect(notes).toContain('Creator delivered Wine to Berlin for ECU 42M.');
+            expect(notes).toContain('Member owes the bank ECU 20M.');
+        });
+
+        it('says so when the stats cannot be loaded', async () => {
+            signInAs(MEMBER_USER_ID);
+            const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+            actionResponses.GET = jsonResponse(403, { error: 'FORBIDDEN' });
+
+            await openCompletedGame();
+
+            expect(textLabels()).toContain('Stats could not be loaded. Please try again.');
+            consoleError.mockRestore();
+        });
+
+        it('offers the creator no End Game or Delete once the game is over', async () => {
+            signInAs(CREATOR_USER_ID);
+            actionResponses.GET = jsonResponse(200, stats);
+            await openCompletedGame();
+
+            // Switch to the Players tab, where those actions live during play.
+            expect(textLabels()).toContain('Players');
+            (scene as unknown as { activeTab: string }).activeTab = 'players';
+            (scene.add.text as jest.Mock).mockClear();
+            await scene.create();
+
+            const labels = textLabels();
+            expect(labels).not.toContain('End Game');
+            expect(labels).not.toContain('Delete');
+            expect(labels).toContain('Back to Lobby');
+        });
+
+        it('does not fetch stats for a game in progress until the tab is opened', async () => {
+            signInAs(MEMBER_USER_ID);
+            await openSettings();
+
+            expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/stats'))).toBe(false);
+            expect(textLabels()).toContain('Stats');
+        });
+    });
+
     describe('editing a player', () => {
         it("sends the caller's own name and color to PATCH /api/players/me with the token", async () => {
             signInAs(MEMBER_USER_ID);
