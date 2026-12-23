@@ -57,6 +57,10 @@ export class GameStateService {
      * Check if local player is the currently active player
      */
     public isLocalPlayerActive(): boolean {
+        // A finished game is view-only: it is nobody's turn.
+        if (this.isGameOver()) {
+            return false;
+        }
         if (!this.playerStateService) {
             return false;
         }
@@ -68,6 +72,11 @@ export class GameStateService {
         return currentPlayer?.id === localPlayerId;
     }
     
+    /** True once the game is completed or abandoned; the board is then view-only. */
+    public isGameOver(): boolean {
+        return this.gameState.status === 'completed' || this.gameState.status === 'abandoned';
+    }
+
     public getGameState(): FullGameState {
         return this.gameState;
     }

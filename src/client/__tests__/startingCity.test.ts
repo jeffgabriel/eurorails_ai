@@ -34,9 +34,11 @@ describe('canPickStartingCity', () => {
 describe('PlayerHandScene starting city list', () => {
   let scene: any;
   let current: Player;
+  let gameOver: boolean;
 
   beforeEach(() => {
     current = makePlayer(null);
+    gameOver = false;
     scene = Object.create(PlayerHandScene.prototype);
     scene.rootSizer = {};
     scene.canUndo = (): boolean => false;
@@ -44,6 +46,7 @@ describe('PlayerHandScene starting city list', () => {
       getLocalPlayerId: (): string => 'p1',
       getCurrentPlayer: (): Player => current,
       isLocalPlayerActive: (): boolean => true,
+      isGameOver: (): boolean => gameOver,
     };
     scene.ensureDemandMarksLoaded = jest.fn();
     scene.refreshDynamicUI = jest.fn();
@@ -77,6 +80,12 @@ describe('PlayerHandScene starting city list', () => {
 
   it('should not show on another player\'s turn', () => {
     current = { ...makePlayer(null), id: 'p2' };
+    expect(scene.shouldShowCitySelection()).toBe(false);
+  });
+
+  it('should not show in a finished game, even with no train placed', () => {
+    expect(scene.shouldShowCitySelection()).toBe(true);
+    gameOver = true;
     expect(scene.shouldShowCitySelection()).toBe(false);
   });
 });

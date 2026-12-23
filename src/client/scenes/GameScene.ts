@@ -255,6 +255,11 @@ export class GameScene extends Phaser.Scene {
     
     // Connect GameStateService with PlayerStateService for local player checks
     this.gameStateService.setPlayerStateService(this.playerStateService);
+
+    // A completed game opens view-only: with no one's turn, every train, track
+    // and hand action stays off (the server refuses them as well).
+    const isGameOver = this.gameStateService.isGameOver();
+    this.playerStateService.setGameOver(isGameOver);
     
     // Set up turn change listener to refresh UI when turn changes
     this.turnChangeListener = (currentPlayerIndex: number) => {
@@ -289,7 +294,12 @@ export class GameScene extends Phaser.Scene {
       isBotAnimating: (playerId) => this.botTrainAnimator?.isAnimating(playerId) ?? false,
       onApplySpriteUpdates: (updates) => this.applySpriteUpdates(updates),
       onUIRefresh: () => this.refreshGameUI(),
-      onLaunchWinner: (winnerId, winnerName) => this.launchWinnerScene(winnerId, winnerName),
+      onLaunchWinner: (winnerId, winnerName) => {
+        // The game just ended under us: same view-only state as reopening it later.
+        this.playerStateService.setGameOver(true);
+        this.refreshGameUI();
+        return this.launchWinnerScene(winnerId, winnerName);
+      },
       onTieExtended: (newThreshold) => {
         this.turnNotification.show(
           `Tie! Victory threshold increased to ${newThreshold}M ECU. Game continues.`,
@@ -300,7 +310,7 @@ export class GameScene extends Phaser.Scene {
       onBotTurnComplete: (data) => this.presentOrQueueBotTurn(data as BotTurnCompletePayload),
     });
 
-    if (!connected) {
+    if (!connected && !isGameOver) {
       console.warn('🔄 Starting polling fallback for turn changes (5 second interval)');
       this.gameStateService.startPollingForTurnChanges(5000);
     }
@@ -473,7 +483,7 @@ export class GameScene extends Phaser.Scene {
 
     // Whisper advice panel — only instantiate when bots are present
     const hasBots = this.gameState.players.some(p => p.isBot);
-    if (hasBots) {
+    if (hasBots && !isGameOver) {
       this.whisperPanel = new WhisperPanel(this, this.gameState.id, this.gameToastManager);
     }
 
@@ -515,6 +525,7 @@ export class GameScene extends Phaser.Scene {
     // F9 key listener — toggle auto-run (a one-shot emit, not a subscription,
     // so it stays here rather than in the coordinator)
     this.input.keyboard?.on('keydown-F9', () => {
+      if (this.gameStateService.isGameOver()) return;
       socketService.emitAutoRunToggle(this.gameState.id);
     });
 
@@ -612,6 +623,10 @@ export class GameScene extends Phaser.Scene {
 
       this.loadsReferencePanel?.layout();
     });
+
+    if (isGameOver) {
+      this.turnNotification.show("This game is over. Open ⚙️ to see the final stats.", 6000);
+    }
 
     // The board is built: the next rendered frame is the first complete one.
     // With ?diag=1 this also reports load timings and texture memory.

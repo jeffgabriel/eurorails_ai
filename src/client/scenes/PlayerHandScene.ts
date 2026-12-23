@@ -2135,11 +2135,15 @@ export class PlayerHandScene extends Phaser.Scene {
     });
   }
 
-  /** The starting city list shows on the local player's turn while they may still pick. */
+  /**
+   * The starting city list shows on the local player's turn while they may still
+   * pick. A finished game has no turns, so it never shows there.
+   */
   private shouldShowCitySelection(): boolean {
     const localPlayerId = this.gameStateService.getLocalPlayerId();
     const currentPlayer = this.gameStateService.getCurrentPlayer();
     return (
+      !this.gameStateService.isGameOver() &&
       !!localPlayerId &&
       currentPlayer?.id === localPlayerId &&
       canPickStartingCity(currentPlayer)
