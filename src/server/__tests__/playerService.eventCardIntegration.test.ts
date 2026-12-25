@@ -272,6 +272,10 @@ describe('PlayerService.deliverLoadForUser × EventCardService (BE-005)', () => 
       if (sql.includes('SELECT id FROM players WHERE game_id')) {
         return Promise.resolve({ rows: [{ id: playerId }] });
       }
+      // The hand write reads back the settled money/loads/debt.
+      if (sql.includes('RETURNING money')) {
+        return Promise.resolve({ rows: [{ money: 100, loads: [], debt_owed: 0 }] });
+      }
       // UPDATE players, INSERT INTO turn_actions
       if (sql.includes('UPDATE players') || sql.includes('INSERT INTO turn_actions')) {
         return Promise.resolve({ rows: [] });
@@ -294,6 +298,44 @@ describe('PlayerService.deliverLoadForUser × EventCardService (BE-005)', () => 
       playerId,
       expect.anything(), // client
     );
+  });
+
+  it('settles the delivery before the draw and does not overwrite what a drawn event changed', async () => {
+    // Excess Profit Tax / Derailment rewrite the drawer's money and loads inside
+    // processEventCard. Writing pre-draw values afterwards would undo them.
+    (demandDeckService.drawCard as jest.Mock)
+      .mockReturnValueOnce(makeEventCard(124))
+      .mockReturnValueOnce(makeDemandCard(99));
+
+    const order: string[] = [];
+    const baseQuery = mockClient.query.getMockImplementation() as (sql: string) => Promise<unknown>;
+    mockClient.query.mockImplementation((sql: string) => {
+      if (sql.includes('RETURNING money')) {
+        order.push('hand-write');
+        // The tax (20M) already came off the settled 60M.
+        return Promise.resolve({ rows: [{ money: 40, loads: [], debt_owed: 0 }] });
+      }
+      if (sql.includes('UPDATE players')) {
+        order.push(sql.includes('money = $1') ? 'settle-write' : 'other-player-write');
+      }
+      return baseQuery(sql);
+    });
+    (EventCardService.processEventCard as jest.Mock).mockImplementationOnce(async () => {
+      order.push('event');
+      return { cardId: 124, affectedZone: [], perPlayerEffects: [] };
+    });
+
+    const result = await PlayerService.deliverLoadForUser(gameId, userId, city, resource as any, cardId);
+
+    expect(order).toEqual(['settle-write', 'event', 'hand-write']);
+    const settleCall = mockClient.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes('UPDATE players') && sql.includes('money = $1'),
+    );
+    // 50M + 10M payoff, the delivered load removed.
+    expect(settleCall[1].slice(0, 3)).toEqual([60, [], 0]);
+    const handCall = mockClient.query.mock.calls.find(([sql]: [string]) => sql.includes('RETURNING money'));
+    expect(handCall[0]).not.toMatch(/SET[^;]*money\s*=/);
+    expect(result).toEqual(expect.objectContaining({ updatedMoney: 40, updatedLoads: [] }));
   });
 
   it('discards the event card after processing it', async () => {
