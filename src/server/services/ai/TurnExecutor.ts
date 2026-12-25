@@ -44,6 +44,12 @@ export interface ExecutionResult {
    */
   cardsDrawnDuringAction?: number;
   /**
+   * Loads an event card (Derailment) removed from the bot's train while this
+   * action drew its replacement card. Already removed from `snapshot.bot.loads`;
+   * planners holding their own cargo list must remove them too.
+   */
+  loadsLostToEvents?: string[];
+  /**
    * JIRA-258: Index of the step that failed within the executed plan's step list.
    * For single-action plans this is always 0 when success === false; for
    * MultiAction plans it points to the first failing step (subsequent steps were
@@ -781,6 +787,20 @@ export class TurnExecutor {
       ];
     }
 
+    // A Derailment drawn as the replacement card may have taken another load.
+    // Drop those from the snapshot too, or the bot keeps planning deliveries
+    // for cargo it no longer carries.
+    const loadsLostToEvents: string[] = deliverResult.loadsLostToEvents ?? [];
+    for (const lost of loadsLostToEvents) {
+      const lostIdx = snapshot.bot.loads.indexOf(lost);
+      if (lostIdx >= 0) {
+        snapshot.bot.loads = [
+          ...snapshot.bot.loads.slice(0, lostIdx),
+          ...snapshot.bot.loads.slice(lostIdx + 1),
+        ];
+      }
+    }
+
     // Post-commit: audit record (best-effort)
     try {
       const auditDurationMs = Date.now() - startTime;
@@ -856,6 +876,7 @@ export class TurnExecutor {
       newCardId,
       // Delivery always draws exactly one demand card (plus any event cards processed)
       cardsDrawnDuringAction: deliverResult.cardsDrawnDuringAction,
+      loadsLostToEvents,
     };
   }
 

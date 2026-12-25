@@ -139,6 +139,12 @@ type TurnActionDeliver = {
   newCardIdDrawn: number;
   payment: number;
   repayment: number;
+  /**
+   * Event cards drawn (and applied) while replacing the delivered card. A
+   * delivery that drew one cannot be undone: the event has already changed
+   * other players and may have changed this player's money or loads.
+   */
+  eventCardIdsDrawn?: number[];
 };
 
 type TurnActionMove = {
@@ -1412,7 +1418,7 @@ export class PlayerService {
     cardId: number
   ): Promise<
     | { restricted: true; reason: string }
-    | { restricted?: false; payment: number; repayment: number; updatedMoney: number; updatedDebtOwed: number; updatedLoads: LoadType[]; newCard: DemandCard; cardsDrawnDuringAction: number }
+    | { restricted?: false; payment: number; repayment: number; updatedMoney: number; updatedDebtOwed: number; updatedLoads: LoadType[]; loadsLostToEvents: LoadType[]; newCard: DemandCard; cardsDrawnDuringAction: number }
   > {
     const client = await db.connect();
     const discardedEventCardIds: number[] = [];
@@ -1554,6 +1560,13 @@ export class PlayerService {
       const settledLoads: LoadType[] = Array.isArray(settled.loads)
         ? (settled.loads as unknown[]).filter((v): v is LoadType => typeof v === "string")
         : [];
+      // Loads an event (Derailment) took after the delivery: what was on the
+      // train once the delivered load came off, minus what is there now.
+      const loadsLostToEvents: LoadType[] = [...updatedLoads];
+      for (const kept of settledLoads) {
+        const keptIndex = loadsLostToEvents.indexOf(kept);
+        if (keptIndex !== -1) loadsLostToEvents.splice(keptIndex, 1);
+      }
 
       // Discard the fulfilled demand card into the deck discard pile.
       // This prevents it from re-entering the draw pile until a reshuffle.
@@ -1568,6 +1581,7 @@ export class PlayerService {
         newCardIdDrawn: newCard.id,
         payment,
         repayment,
+        ...(discardedEventCardIds.length > 0 ? { eventCardIdsDrawn: [...discardedEventCardIds] } : {}),
       };
       await client.query(
         `
@@ -1584,7 +1598,7 @@ export class PlayerService {
       await PlayerService.flushEventEmissions();
       // cardsDrawnDuringAction = 1 demand card drawn + any event cards processed along the way
       const cardsDrawnDuringAction = 1 + discardedEventCardIds.length;
-      return { payment, repayment, updatedMoney, updatedDebtOwed, updatedLoads: settledLoads, newCard, cardsDrawnDuringAction };
+      return { payment, repayment, updatedMoney, updatedDebtOwed, updatedLoads: settledLoads, loadsLostToEvents, newCard, cardsDrawnDuringAction };
     } catch (error) {
       PlayerService.pendingEmissions.length = 0;
       // The deck is persisted in this transaction, so ROLLBACK also restores it.
@@ -2253,6 +2267,13 @@ export class PlayerService {
       const payment = Number(last.payment);
       const repayment = Number(last.repayment ?? 0);
       const loadType = last.loadType as LoadType;
+
+      // An event card drawn by the delivery has already taken effect on every
+      // player (and possibly on this player's money or loads), so reversing the
+      // payoff alone would leave the game in a state that never existed.
+      if (Array.isArray(last.eventCardIdsDrawn) && last.eventCardIdsDrawn.length > 0) {
+        throw new Error("Delivery is not undoable: it drew an event card");
+      }
 
       if (!handIds.includes(removedCardId)) {
         throw new Error("Hand does not contain drawn card to undo");
