@@ -27,6 +27,7 @@ jest.mock('../../services/socketService', () => ({
 jest.mock('../../services/playerService', () => ({
   PlayerService: {
     updateCurrentPlayerIndex: jest.fn(),
+    advanceTurn: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
   },
 }));
 
@@ -78,6 +79,7 @@ import { db } from '../../db/index';
 import { emitToGame, emitVictoryTriggered, emitGameOver, emitStatePatch } from '../../services/socketService';
 import { AIActionType } from '../../../shared/types/GameTypes';
 import { VictoryService } from '../../services/victoryService';
+import { PlayerService } from '../../services/playerService';
 import { TrackService } from '../../services/trackService';
 import { getConnectedMajorCities } from '../../services/ai/connectedMajorCities';
 import { appendTurn } from '../../services/ai/GameLogger';
@@ -949,7 +951,8 @@ describe('BotTurnTrigger — stuck bot recovery on reconnect', () => {
   });
 
   it('dequeues and executes a queued turn without hitting the DB fallback query', async () => {
-    queuedBotTurns.set('game-1', { gameId: 'game-1', currentPlayerIndex: 2, currentPlayerId: 'bot-9' });
+    // Index 1 matches the mocked games row: the queued turn is still current.
+    queuedBotTurns.set('game-1', { gameId: 'game-1', currentPlayerIndex: 1, currentPlayerId: 'bot-9' });
 
     mockTakeTurn.mockResolvedValue({
       action: AIActionType.MoveTrain,
@@ -975,6 +978,54 @@ describe('BotTurnTrigger — stuck bot recovery on reconnect', () => {
     // Give the awaited onTurnChange's fire-and-forget bot pipeline time to run.
     await new Promise(resolve => setTimeout(resolve, 2000));
     expect(mockTakeTurn).toHaveBeenCalledWith('game-1', 'bot-9');
+  });
+
+  it('drops a queued turn that is no longer the current turn', async () => {
+    // Game has moved on to index 1; the queued entry is for index 2.
+    queuedBotTurns.set('game-1', { gameId: 'game-1', currentPlayerIndex: 2, currentPlayerId: 'bot-9' });
+
+    await onHumanReconnect('game-1');
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    expect(queuedBotTurns.has('game-1')).toBe(false);
+    expect(pendingBotTurns.has('game-1')).toBe(false);
+    expect(mockTakeTurn).not.toHaveBeenCalled();
+  });
+
+  it('does not re-run a finished bot turn when a join lands while the turn is advancing', async () => {
+    mockTakeTurn.mockResolvedValue({
+      action: AIActionType.MoveTrain,
+      segmentsBuilt: 0,
+      cost: 0,
+      durationMs: 100,
+      success: true,
+    } as any);
+
+    // Hold the turn advance open so the join arrives in the window where the
+    // game row still names the finished bot as current.
+    let releaseAdvance: () => void = () => undefined;
+    const advanceGate = new Promise<void>(resolve => { releaseAdvance = resolve; });
+    const advanceSpy = PlayerService.advanceTurn as unknown as jest.Mock<() => Promise<void>>;
+    advanceSpy.mockImplementation(async () => {
+      await advanceGate;
+    });
+
+    try {
+      const turn = onTurnChange('game-1', 1, 'bot-1');
+      await new Promise(resolve => setTimeout(resolve, 1800));
+      expect(advanceSpy).toHaveBeenCalledTimes(1);
+
+      await onHumanReconnect('game-1');
+      await new Promise(resolve => setTimeout(resolve, 100));
+      releaseAdvance();
+      await turn;
+      await new Promise(resolve => setTimeout(resolve, 1800));
+
+      expect(mockTakeTurn).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseAdvance();
+      advanceSpy.mockImplementation(async () => undefined);
+    }
   });
 
   it('should NOT re-trigger if the game is completed', async () => {

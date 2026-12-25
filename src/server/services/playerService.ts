@@ -923,9 +923,10 @@ export class PlayerService {
     const nextIndex = (prevPlayerIndex + 1) % playerCount;
 
     const client = await db.connect();
+    let advance: TurnAdvance;
     try {
       await client.query('BEGIN');
-      await PlayerService.updateCurrentPlayerIndex(gameId, nextIndex, client, prevPlayerIndex);
+      advance = await PlayerService.advanceIndexWithClient(gameId, nextIndex, client, prevPlayerIndex);
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
@@ -933,6 +934,10 @@ export class PlayerService {
     } finally {
       client.release();
     }
+
+    // Announce only after COMMIT: the bot trigger fired by turn:change reads the
+    // game row on another connection and must see the new current player.
+    await PlayerService.emitTurnAdvance(gameId, advance);
   }
 
   /**
@@ -1113,13 +1118,16 @@ export class PlayerService {
         );
         const playerCount: number = countResult.rows[0]?.count || 1;
         const nextIndex = (currentPlayerIndex + 1) % playerCount;
-        await PlayerService.updateCurrentPlayerIndex(
+        const advance = await PlayerService.advanceIndexWithClient(
           gameId,
           nextIndex,
           client,
           currentPlayerIndex,
           completedTurnNumber,
         );
+        // Announced after COMMIT, like the initial-build branch: the bot trigger
+        // fired by turn:change reads the game row on another connection.
+        emitAfterCommit = (): Promise<void> => PlayerService.emitTurnAdvance(gameId, advance);
       }
 
       // Read the resolved index (after any Derailment skips) before committing.
@@ -1250,6 +1258,30 @@ export class PlayerService {
   }
 
   /**
+   * Store `nextIndex` as the current player and resolve the advance (effect
+   * expiry, Derailment skips) inside the caller's transaction. Announces
+   * nothing: the caller passes the result to {@link emitTurnAdvance} after
+   * COMMIT.
+   */
+  private static async advanceIndexWithClient(
+    gameId: string,
+    nextIndex: number,
+    client: import('pg').PoolClient,
+    prevPlayerIndex: number,
+    completedTurnNumber?: number,
+  ): Promise<TurnAdvance> {
+    await client.query(
+      `
+            UPDATE games
+            SET current_player_index = $1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2
+        `,
+      [nextIndex, gameId],
+    );
+    return PlayerService.resolveTurnAdvance(gameId, nextIndex, client, prevPlayerIndex, completedTurnNumber);
+  }
+
+  /**
    * Tell clients about a turn advance: which effects expired, then whose turn
    * it is. Socket failures are non-fatal — the database is the source of truth.
    */
@@ -1275,6 +1307,11 @@ export class PlayerService {
 
   /**
    * Advance the current player index for a game.
+   *
+   * NOTE: the transactional path emits BEFORE the caller's COMMIT, so listeners
+   * on other connections (the bot trigger) can still read the old index. Turn
+   * advances use `advanceIndexWithClient` + `emitTurnAdvance` after COMMIT
+   * instead; do not add new transactional callers here.
    *
    * When `client` and `prevPlayerIndex` are provided (transactional path):
    *  1. Uses `client.query` for the UPDATE (participates in caller's transaction).
