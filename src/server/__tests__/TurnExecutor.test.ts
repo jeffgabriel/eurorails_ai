@@ -10,6 +10,7 @@ import {
 import { emitToGame, emitStatePatch } from '../services/socketService';
 import { db } from '../db/index';
 import { PlayerService } from '../services/playerService';
+import { loadGridPoints } from '../services/MapTopology';
 import { getMajorCityLookup } from '../../shared/services/majorCityGroups';
 
 // Mock dependencies
@@ -722,7 +723,6 @@ describe('TurnExecutor — handleDeliverLoad', () => {
   });
 
   it('drops loads lost to a drawn event from the snapshot and reports them', async () => {
-    const { loadGridPoints } = require('../services/MapTopology');
     (loadGridPoints as jest.Mock).mockReturnValue(new Map([
       ['29,32', { row: 29, col: 32, terrain: TerrainType.MajorCity, name: 'Berlin' }],
     ]));
