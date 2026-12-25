@@ -300,4 +300,34 @@ describe('PlayerService.updateCurrentPlayerIndex', () => {
       expect(emitTurnChange).toHaveBeenCalledWith(gameId, 2, 'p2');
     });
   });
+  // ── Announcement ordering ───────────────────────────────────────────────────
+
+  describe('advanceTurn', () => {
+    it('emits turn:change only after COMMIT', async () => {
+      // The bot trigger fired by turn:change reads games.current_player_index on
+      // another connection; announcing before COMMIT lets it see the old index.
+      const order: string[] = [];
+      (db.query as jest.Mock).mockImplementation((sql: string) => {
+        if (sql.includes('COUNT(*)')) return Promise.resolve({ rows: [{ count: 2 }] });
+        return Promise.resolve({ rows: [{ current_player_index: 0 }] });
+      });
+      mockClient.query.mockImplementation((sql: string) => {
+        if (sql === 'COMMIT') order.push('commit');
+        if (sql.includes('SELECT id, current_turn_number')) {
+          return Promise.resolve({ rows: [{ id: 'player-1', current_turn_number: 1 }] });
+        }
+        if (sql.includes('COUNT(*)')) return Promise.resolve({ rows: [{ cnt: 2 }] });
+        return Promise.resolve({ rows: [] });
+      });
+      const { emitTurnChange } = await import('../services/socketService');
+      (emitTurnChange as jest.Mock).mockImplementation(() => {
+        order.push('emit');
+      });
+
+      await PlayerService.advanceTurn(gameId);
+
+      expect(emitTurnChange).toHaveBeenCalledWith(gameId, 1, 'player-1');
+      expect(order).toEqual(['commit', 'emit']);
+    });
+  });
 });

@@ -130,6 +130,16 @@ export async function onTurnChange(
     return;
   }
 
+  // Stale-trigger guard: a trigger can outlive its turn (a queued turn replayed
+  // after the turn it was queued behind, or a reconnect recovery racing the normal
+  // trigger). Running it would give the bot a second turn or, because
+  // advanceTurnAfterBot advances from whoever is current, skip another seat.
+  const liveIndex = gameResult.rows[0]?.current_player_index;
+  if (typeof liveIndex === 'number' && liveIndex !== currentPlayerIndex) {
+    console.warn(`[BotTurnTrigger] Dropping stale bot turn for game ${gameId}: triggered for index ${currentPlayerIndex}, current is ${liveIndex}`);
+    return;
+  }
+
   // JIRA-212 Guard B: Detect stalled-victory state — victory triggered but resolution
   // never fired after a full round of play. Force resolution to prevent indefinite autoplay.
   try {
@@ -171,15 +181,13 @@ export async function onTurnChange(
     console.error(`[BotTurnTrigger] Stalled-victory guard failed for game ${gameId}:`, guardError instanceof Error ? guardError.message : guardError);
   }
 
-  // Double execution guard — queue the turn instead of dropping it
-  if (pendingBotTurns.has(gameId)) {
-    queuedBotTurns.set(gameId, { gameId, currentPlayerIndex, currentPlayerId });
-    return;
-  }
-
-  // Queue bot turn if no human is connected
   const humanConnected = await hasConnectedHuman(gameId);
-  if (!humanConnected) {
+
+  // Queue the turn instead of dropping it when a bot turn is already running
+  // (double-execution guard) or no human is connected. The guard check and the
+  // claim below must stay in one synchronous block — an await between them lets
+  // two triggers both pass the check.
+  if (pendingBotTurns.has(gameId) || !humanConnected) {
     queuedBotTurns.set(gameId, { gameId, currentPlayerIndex, currentPlayerId });
     return;
   }
@@ -385,13 +393,11 @@ export async function onTurnChange(
     // the turn changes current_player_index, making the check always fail.
     await checkAndResolveFinalTurn(gameId);
 
-    // Clear the double-execution guard BEFORE advancing so that if the next
-    // player is the same bot (e.g., round 1→2 transition where the build order
-    // reverses and the bot goes first again), the fire-and-forget trigger from
-    // emitTurnChange can re-enter onTurnChange.
-    pendingBotTurns.delete(gameId);
-
-    // Advance to next player
+    // Advance to next player. The double-execution guard stays held until the
+    // advance has committed: releasing it first leaves a window where the game
+    // still names this bot as current with nothing pending, and a join landing
+    // there makes onHumanReconnect re-run the finished turn. The next bot's
+    // trigger from emitTurnChange is queued meanwhile and drained in `finally`.
     await advanceTurnAfterBot(gameId);
   } catch (error) {
     console.error(`[BotTurnTrigger] Error executing bot turn for game ${gameId}:`, error);
