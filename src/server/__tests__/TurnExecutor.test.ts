@@ -10,6 +10,7 @@ import {
 import { emitToGame, emitStatePatch } from '../services/socketService';
 import { db } from '../db/index';
 import { PlayerService } from '../services/playerService';
+import { loadGridPoints } from '../services/MapTopology';
 import { getMajorCityLookup } from '../../shared/services/majorCityGroups';
 
 // Mock dependencies
@@ -719,6 +720,27 @@ describe('TurnExecutor — handleDeliverLoad', () => {
     expect(mockDeliverLoadForUser).toHaveBeenCalledWith(
       'game-1', 'user-bot-1', 'Berlin', 'Coal', 42,
     );
+  });
+
+  it('drops loads lost to a drawn event from the snapshot and reports them', async () => {
+    (loadGridPoints as jest.Mock).mockReturnValue(new Map([
+      ['29,32', { row: 29, col: 32, terrain: TerrainType.MajorCity, name: 'Berlin' }],
+    ]));
+    // A Derailment drawn as the replacement card took the Wine.
+    (mockDeliverLoadForUser as jest.Mock).mockResolvedValueOnce({
+      payment: 10,
+      newCard: { id: 99 },
+      updatedMoney: 60,
+      updatedLoads: [],
+      loadsLostToEvents: ['Wine'],
+    });
+
+    const snapshot = makePickupSnapshot2({ loads: ['Coal', 'Wine'] });
+    const result = await TurnExecutor.execute(makeDeliveryPlan('Coal', 42), snapshot);
+
+    expect(result.success).toBe(true);
+    expect(result.loadsLostToEvents).toEqual(['Wine']);
+    expect(snapshot.bot.loads).toEqual([]);
   });
 
   it('should return success with payment and new card ID', async () => {

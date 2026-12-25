@@ -139,6 +139,12 @@ type TurnActionDeliver = {
   newCardIdDrawn: number;
   payment: number;
   repayment: number;
+  /**
+   * Event cards drawn (and applied) while replacing the delivered card. A
+   * delivery that drew one cannot be undone: the event has already changed
+   * other players and may have changed this player's money or loads.
+   */
+  eventCardIdsDrawn?: number[];
 };
 
 type TurnActionMove = {
@@ -1412,7 +1418,7 @@ export class PlayerService {
     cardId: number
   ): Promise<
     | { restricted: true; reason: string }
-    | { restricted?: false; payment: number; repayment: number; updatedMoney: number; updatedDebtOwed: number; updatedLoads: LoadType[]; newCard: DemandCard; cardsDrawnDuringAction: number }
+    | { restricted?: false; payment: number; repayment: number; updatedMoney: number; updatedDebtOwed: number; updatedLoads: LoadType[]; loadsLostToEvents: LoadType[]; newCard: DemandCard; cardsDrawnDuringAction: number }
   > {
     const client = await db.connect();
     const discardedEventCardIds: number[] = [];
@@ -1500,6 +1506,22 @@ export class PlayerService {
         throw new Error("Invalid payment");
       }
 
+      // Compute debt repayment (Mercy Rule): repay debt first from delivery payoff
+      const repayment = Math.min(payment, currentDebtOwed);
+      const netPayment = payment - repayment;
+
+      // Settle the delivery BEFORE drawing the replacement card. Event cards
+      // drawn below (Excess Profit Tax, Derailment) rewrite this player's money
+      // and loads in the database; writing values computed before the draw
+      // afterwards would overwrite them. This is also the rulebook order: the
+      // payoff is collected and the load returned, then the new card is drawn.
+      await client.query(
+        `UPDATE players
+         SET money = $1, loads = $2, debt_owed = $3
+         WHERE game_id = $4 AND id = $5`,
+        [currentMoney + netPayment, updatedLoads, currentDebtOwed - repayment, gameId, playerId]
+      );
+
       // Draw a new card. Keep drawing until we get a demand card — event cards are
       // processed and discarded.
       const demandDeckService = await DemandDeckService.loadForGame(gameId, client);
@@ -1520,18 +1542,31 @@ export class PlayerService {
 
       const updatedHandIds = handIds.map((id) => (id === cardId ? newCard.id : id));
 
-      // Compute debt repayment (Mercy Rule): repay debt first from delivery payoff
-      const repayment = Math.min(payment, currentDebtOwed);
-      const netPayment = payment - repayment;
-      const updatedMoney = currentMoney + netPayment;
-      const updatedDebtOwed = currentDebtOwed - repayment;
-
-      await client.query(
+      // Only the hand is written here; money and loads now belong to whatever
+      // the drawn event cards left in the row, so read them back for the response.
+      const settledRow = await client.query(
         `UPDATE players
-         SET money = $1, hand = $2, loads = $3, debt_owed = $4
-         WHERE game_id = $5 AND id = $6`,
-        [updatedMoney, updatedHandIds, updatedLoads, updatedDebtOwed, gameId, playerId]
+         SET hand = $1
+         WHERE game_id = $2 AND id = $3
+         RETURNING money, loads, debt_owed`,
+        [updatedHandIds, gameId, playerId]
       );
+      const settled = settledRow.rows[0];
+      if (!settled) {
+        throw new Error("Player not found after delivery");
+      }
+      const updatedMoney = Number(settled.money);
+      const updatedDebtOwed = Number(settled.debt_owed ?? 0);
+      const settledLoads: LoadType[] = Array.isArray(settled.loads)
+        ? (settled.loads as unknown[]).filter((v): v is LoadType => typeof v === "string")
+        : [];
+      // Loads an event (Derailment) took after the delivery: what was on the
+      // train once the delivered load came off, minus what is there now.
+      const loadsLostToEvents: LoadType[] = [...updatedLoads];
+      for (const kept of settledLoads) {
+        const keptIndex = loadsLostToEvents.indexOf(kept);
+        if (keptIndex !== -1) loadsLostToEvents.splice(keptIndex, 1);
+      }
 
       // Discard the fulfilled demand card into the deck discard pile.
       // This prevents it from re-entering the draw pile until a reshuffle.
@@ -1546,6 +1581,7 @@ export class PlayerService {
         newCardIdDrawn: newCard.id,
         payment,
         repayment,
+        ...(discardedEventCardIds.length > 0 ? { eventCardIdsDrawn: [...discardedEventCardIds] } : {}),
       };
       await client.query(
         `
@@ -1562,7 +1598,7 @@ export class PlayerService {
       await PlayerService.flushEventEmissions();
       // cardsDrawnDuringAction = 1 demand card drawn + any event cards processed along the way
       const cardsDrawnDuringAction = 1 + discardedEventCardIds.length;
-      return { payment, repayment, updatedMoney, updatedDebtOwed, updatedLoads, newCard, cardsDrawnDuringAction };
+      return { payment, repayment, updatedMoney, updatedDebtOwed, updatedLoads: settledLoads, loadsLostToEvents, newCard, cardsDrawnDuringAction };
     } catch (error) {
       PlayerService.pendingEmissions.length = 0;
       // The deck is persisted in this transaction, so ROLLBACK also restores it.
@@ -2231,6 +2267,13 @@ export class PlayerService {
       const payment = Number(last.payment);
       const repayment = Number(last.repayment ?? 0);
       const loadType = last.loadType as LoadType;
+
+      // An event card drawn by the delivery has already taken effect on every
+      // player (and possibly on this player's money or loads), so reversing the
+      // payoff alone would leave the game in a state that never existed.
+      if (Array.isArray(last.eventCardIdsDrawn) && last.eventCardIdsDrawn.length > 0) {
+        throw new Error("Delivery is not undoable: it drew an event card");
+      }
 
       if (!handIds.includes(removedCardId)) {
         throw new Error("Hand does not contain drawn card to undo");

@@ -265,6 +265,8 @@ describe('PlayerService.deliverLoadForUser — draw loop addActiveEffect', () =>
       if (sql.includes('ORDER BY created_at ASC LIMIT 1 OFFSET')) {
         return Promise.resolve({ rows: [{ id: playerId }] });
       }
+      // The hand write reads back the settled money/loads/debt.
+      if (sql.includes('RETURNING money')) return Promise.resolve({ rows: [{ money: 100, loads: [], debt_owed: 0 }] });
       if (sql.includes('UPDATE players')) return Promise.resolve({ rows: [] });
       return Promise.resolve({ rows: [] });
     });

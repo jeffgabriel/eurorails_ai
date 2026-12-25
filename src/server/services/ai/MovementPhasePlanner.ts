@@ -359,6 +359,12 @@ export class MovementPhasePlanner {
                 (deliveryPlan as { preExecuted?: boolean }).preExecuted = true;
                 snapshot.bot.money = earlyExecResult.remainingMoney;
                 context.money = snapshot.bot.money;
+                // Cargo a drawn Derailment took must leave the working state as
+                // well: the JIRA-165 refresh below rebuilds from context.loads.
+                for (const lost of earlyExecResult.loadsLostToEvents ?? []) {
+                  const lostIdx = context.loads.indexOf(lost);
+                  if (lostIdx !== -1) context.loads.splice(lostIdx, 1);
+                }
               } else {
                 console.warn(
                   `${tag} JIRA-173: Early delivery execution failed (${earlyExecResult.error ?? 'unknown error'}). ` +

@@ -272,6 +272,10 @@ describe('PlayerService.deliverLoadForUser × EventCardService (BE-005)', () => 
       if (sql.includes('SELECT id FROM players WHERE game_id')) {
         return Promise.resolve({ rows: [{ id: playerId }] });
       }
+      // The hand write reads back the settled money/loads/debt.
+      if (sql.includes('RETURNING money')) {
+        return Promise.resolve({ rows: [{ money: 100, loads: [], debt_owed: 0 }] });
+      }
       // UPDATE players, INSERT INTO turn_actions
       if (sql.includes('UPDATE players') || sql.includes('INSERT INTO turn_actions')) {
         return Promise.resolve({ rows: [] });
@@ -294,6 +298,109 @@ describe('PlayerService.deliverLoadForUser × EventCardService (BE-005)', () => 
       playerId,
       expect.anything(), // client
     );
+  });
+
+  it('settles the delivery before the draw and does not overwrite what a drawn event changed', async () => {
+    // Excess Profit Tax / Derailment rewrite the drawer's money and loads inside
+    // processEventCard. Writing pre-draw values afterwards would undo them.
+    (demandDeckService.drawCard as jest.Mock)
+      .mockReturnValueOnce(makeEventCard(124))
+      .mockReturnValueOnce(makeDemandCard(99));
+
+    const order: string[] = [];
+    const baseQuery = mockClient.query.getMockImplementation() as (sql: string) => Promise<unknown>;
+    mockClient.query.mockImplementation((sql: string) => {
+      if (sql.includes('RETURNING money')) {
+        order.push('hand-write');
+        // The tax (20M) already came off the settled 60M.
+        return Promise.resolve({ rows: [{ money: 40, loads: [], debt_owed: 0 }] });
+      }
+      if (sql.includes('UPDATE players')) {
+        order.push(sql.includes('money = $1') ? 'settle-write' : 'other-player-write');
+      }
+      return baseQuery(sql);
+    });
+    (EventCardService.processEventCard as jest.Mock).mockImplementationOnce(async () => {
+      order.push('event');
+      return { cardId: 124, affectedZone: [], perPlayerEffects: [] };
+    });
+
+    const result = await PlayerService.deliverLoadForUser(gameId, userId, city, resource as any, cardId);
+
+    expect(order).toEqual(['settle-write', 'event', 'hand-write']);
+    const settleCall = mockClient.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes('UPDATE players') && sql.includes('money = $1'),
+    );
+    // 50M + 10M payoff, the delivered load removed.
+    expect(settleCall[1].slice(0, 3)).toEqual([60, [], 0]);
+    const handCall = mockClient.query.mock.calls.find(([sql]: [string]) => sql.includes('RETURNING money'));
+    expect(handCall[0]).not.toMatch(/SET[^;]*money\s*=/);
+    expect(result).toEqual(expect.objectContaining({ updatedMoney: 40, updatedLoads: [] }));
+  });
+
+  it('keeps a load lost to a drawn Derailment off the train and out of the response', async () => {
+    // The train carries a second load; the Derailment drawn as the replacement
+    // card takes it. The row after the event has no loads.
+    (demandDeckService.drawCard as jest.Mock)
+      .mockReturnValueOnce(makeEventCard(125))
+      .mockReturnValueOnce(makeDemandCard(99));
+
+    const baseQuery = mockClient.query.getMockImplementation() as (sql: string) => Promise<unknown>;
+    mockClient.query.mockImplementation((sql: string) => {
+      if (sql.includes('SELECT id, money')) {
+        return Promise.resolve({
+          rows: [{
+            id: playerId, money: 50, debtOwed: 0, hand: [cardId, 2, 3],
+            loads: [resource, 'Wine'], turnNumber: 1, position_row: 29, position_col: 32,
+          }],
+        });
+      }
+      if (sql.includes('RETURNING money')) {
+        return Promise.resolve({ rows: [{ money: 60, loads: [], debt_owed: 0 }] });
+      }
+      return baseQuery(sql);
+    });
+
+    const result = await PlayerService.deliverLoadForUser(gameId, userId, city, resource as any, cardId);
+
+    // Before the draw: the delivered load is off, the other is still aboard.
+    const settleCall = mockClient.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes('UPDATE players') && sql.includes('money = $1'),
+    );
+    expect(settleCall[1][1]).toEqual(['Wine']);
+    // After the draw: the hand write must not put loads back.
+    const handCall = mockClient.query.mock.calls.find(([sql]: [string]) => sql.includes('RETURNING money'));
+    expect(handCall[0]).not.toMatch(/SET[^;]*loads\s*=/);
+    expect(result).toEqual(expect.objectContaining({ updatedLoads: [], loadsLostToEvents: ['Wine'] }));
+  });
+
+  it('records the event cards a delivery drew, and refuses to undo that delivery', async () => {
+    (demandDeckService.drawCard as jest.Mock)
+      .mockReturnValueOnce(makeEventCard(124))
+      .mockReturnValueOnce(makeDemandCard(99));
+
+    await PlayerService.deliverLoadForUser(gameId, userId, city, resource as any, cardId);
+
+    const actionCall = mockClient.query.mock.calls.find(
+      ([sql]: [string]) => sql.includes('INSERT INTO turn_actions'),
+    );
+    const recorded = JSON.parse(actionCall[1][3]);
+    expect(recorded[0]).toEqual(expect.objectContaining({ kind: 'deliver', eventCardIdsDrawn: [124] }));
+
+    // Undo: the tax has already been applied to every player, so reversing the
+    // payoff alone could even drive money negative (0M + 51M payoff - 20M tax).
+    const baseQuery = mockClient.query.getMockImplementation() as (sql: string) => Promise<unknown>;
+    mockClient.query.mockImplementation((sql: string) => {
+      if (sql.includes('FROM turn_actions')) {
+        return Promise.resolve({ rows: [{ actions: recorded }] });
+      }
+      return baseQuery(sql);
+    });
+    mockClient.query.mockClear();
+
+    await expect(PlayerService.undoLastActionForUser(gameId, userId)).rejects.toThrow('not undoable');
+    const wrotePlayer = mockClient.query.mock.calls.some(([sql]: [string]) => sql.includes('UPDATE players'));
+    expect(wrotePlayer).toBe(false);
   });
 
   it('discards the event card after processing it', async () => {
