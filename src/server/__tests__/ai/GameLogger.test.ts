@@ -23,7 +23,7 @@ jest.mock('fs', () => ({
 
 // Import AFTER jest.mock so the module under test picks up the mocked fs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { appendTurn } = require('../../services/ai/GameLogger') as typeof import('../../services/ai/GameLogger');
+const { appendTurn, appendGameEnd } = require('../../services/ai/GameLogger') as typeof import('../../services/ai/GameLogger');
 type GameTurnLogEntry = import('../../services/ai/GameLogger').GameTurnLogEntry;
 
 const TEST_GAME_ID = 'test-gamelogger-jira241';
@@ -74,5 +74,55 @@ describe('GameLogger — AC4: gameState field in per-turn record', () => {
     appendTurn(TEST_GAME_ID, makeEntry());
     const parsed = JSON.parse(lastWrittenLine());
     expect(parsed.gameState).toBeUndefined();
+  });
+});
+
+describe('GameLogger — issue #421: training-data lines', () => {
+  beforeEach(() => {
+    appendFileMock.mockClear();
+    appendFileMock.mockImplementation((_path, _data, _enc, cb) => cb(null));
+  });
+
+  it('writes seat, stateBefore and routePlanned on a turn line', () => {
+    appendTurn(TEST_GAME_ID, makeEntry({
+      seat: 2,
+      routePlanned: null,
+      stateBefore: { game: null, tracks: [], activeEffects: [], droppedLoads: [], drawPile: [5, -124], discardPile: [] },
+    }));
+    const parsed = JSON.parse(lastWrittenLine());
+    expect(parsed.seat).toBe(2);
+    expect(parsed.routePlanned).toBeNull();
+    expect(parsed.stateBefore.drawPile).toEqual([5, -124]);
+  });
+
+  it('writes lines one at a time, in the order they were queued', () => {
+    const callbacks: Array<(err: Error | null) => void> = [];
+    appendFileMock.mockImplementation((_path, _data, _enc, cb) => { callbacks.push(cb); });
+
+    appendTurn(TEST_GAME_ID, makeEntry({ turn: 7 }));
+    appendGameEnd(TEST_GAME_ID, { type: 'game_end', timestamp: 't', winnerPlayerId: 'bot-1', turns: 7, players: [] });
+
+    // The closing line waits for the turn line's write to finish.
+    expect(appendFileMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(appendFileMock.mock.calls[0][1])).turn).toBe(7);
+
+    callbacks[0](null);
+    expect(appendFileMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(appendFileMock.mock.calls[1][1]))).toEqual(
+      { type: 'game_end', timestamp: 't', winnerPlayerId: 'bot-1', turns: 7, players: [] },
+    );
+    callbacks[1](null);
+  });
+
+  it('keeps writing after a failed write', () => {
+    appendFileMock.mockImplementationOnce((_path, _data, _enc, cb) => cb(new Error('disk full')));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    appendTurn(TEST_GAME_ID, makeEntry({ turn: 1 }));
+    appendTurn(TEST_GAME_ID, makeEntry({ turn: 2 }));
+
+    expect(appendFileMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(lastWrittenLine()).turn).toBe(2);
+    errorSpy.mockRestore();
   });
 });

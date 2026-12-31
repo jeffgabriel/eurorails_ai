@@ -12,6 +12,7 @@ import { InitialBuildService } from '../InitialBuildService';
 import { AIStrategyEngine } from './AIStrategyEngine';
 import { clearMemory } from './BotMemory';
 import { appendTurn } from './GameLogger';
+import { captureStateBefore, isFullStateLoggingEnabled, type GameLogStateBefore } from './GameStateLogCapture';
 import { VictoryService } from '../victoryService';
 import { TrackService } from '../trackService';
 import { getConnectedMajorCities } from './connectedMajorCities';
@@ -197,6 +198,18 @@ export async function onTurnChange(
     // Delay before executing bot turn
     await new Promise(resolve => setTimeout(resolve, BOT_TURN_DELAY_MS));
 
+    // Game log only (GAME_LOG_FULL_STATE): the position before this turn writes
+    // anything, the housekeeping below included. Read-only; a failed read costs
+    // the log its snapshot and nothing else.
+    let stateBefore: GameLogStateBefore | undefined;
+    if (isFullStateLoggingEnabled()) {
+      try {
+        stateBefore = await captureStateBefore(gameId);
+      } catch (captureError) {
+        console.error(`[BotTurnTrigger] stateBefore capture failed for game ${gameId} (continuing):`, captureError instanceof Error ? captureError.message : captureError);
+      }
+    }
+
     // Emit bot:turn-start (best-effort housekeeping — don't let missing columns abort the turn)
     let turnNumber = 0;
     try {
@@ -315,7 +328,10 @@ export async function onTurnChange(
         turn: turnNumber + 1,
         playerId: currentPlayerId,
         playerName,
+        seat: currentPlayerIndex,
         timestamp: new Date().toISOString(),
+        stateBefore,
+        routePlanned: result.routePlanned ?? null,
         positionStart: result.positionStart,
         positionEnd: result.positionEnd,
         carriedLoads: result.carriedLoads,
@@ -368,7 +384,11 @@ export async function onTurnChange(
         actionBreakdown: result.actionBreakdown,
         llmCallIds: result.llmCallIds,
         llmSummary: result.llmSummary,
-        actionTimeline: result.actionTimeline,
+        // What the turn executed, where the result carries that record; the
+        // client's plan-built timeline otherwise.
+        actionTimeline: result.executedTimeline !== undefined
+          ? (result.executedTimeline.length > 0 ? result.executedTimeline : undefined)
+          : result.actionTimeline,
         originalPlan: result.originalPlan,
         advisorUsedFallback: result.advisorUsedFallback,
         initialBuildOptions: result.initialBuildOptions,

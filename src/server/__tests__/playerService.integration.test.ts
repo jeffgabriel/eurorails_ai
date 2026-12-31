@@ -37,6 +37,36 @@ async function placeTrainAtCity(playerId: string, cityName: string): Promise<voi
 }
 
 // Helper to run a query with automatic connection management
+/**
+ * Make the next card drawn in this game a demand card. A delivery draws its
+ * replacement from a shuffled deck; an event card drawn there (Excess Profit
+ * Tax, Derailment) changes money and loads and blocks undo, which the delivery
+ * tests below do not expect.
+ */
+async function putDemandCardOnTopOfDeck(gameId: string): Promise<void> {
+    const client = await db.connect();
+    try {
+        await client.query('BEGIN');
+        // Builds and stores the deck if the game has none yet.
+        await DemandDeckService.loadForGame(gameId, client);
+        const row = await client.query('SELECT deck_draw_pile FROM games WHERE id = $1', [gameId]);
+        const pile: number[] = (row.rows[0].deck_draw_pile as unknown[]).map(Number);
+        // The top of the pile is its last entry; event cards are stored negative.
+        let top = pile.length - 1;
+        while (top >= 0 && pile[top] < 0) top--;
+        if (top < 0) throw new Error('No demand card left in the draw pile');
+        const [demandKey] = pile.splice(top, 1);
+        pile.push(demandKey);
+        await client.query('UPDATE games SET deck_draw_pile = $1 WHERE id = $2', [pile, gameId]);
+        await client.query('COMMIT');
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
+}
+
 async function runQuery<T = any>(queryFn: (client: any) => Promise<T>): Promise<T> {
     const client = await db.connect();
     try {
@@ -439,6 +469,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             const result = await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,
@@ -474,6 +505,61 @@ describe('PlayerService Integration Tests', () => {
             ).rejects.toThrow('Demand card not in hand');
         });
 
+        it('should report every card a delivery turned over, event cards included, in draw order (#421)', async () => {
+            DemandDeckService.destroyAllInstances();
+
+            const userId = uuidv4();
+            const playerId = uuidv4();
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'DrawReporter', color: '#765432' });
+
+            const playerRow = await db.query('SELECT hand FROM players WHERE id = $1', [playerId]);
+            const cardId: number = playerRow.rows[0].hand[0];
+            const card = DemandDeckService.getCard(cardId);
+            if (!card) throw new Error('Expected demand card to exist');
+            const demand = card.demands[0];
+            await db.query('UPDATE players SET loads = $1, money = $2 WHERE id = $3', [[demand.resource], 50, playerId]);
+            await placeTrainAtCity(playerId, demand.city);
+
+            // Stack the deck: an event card on top, a demand card under it.
+            await putDemandCardOnTopOfDeck(gameId);
+            const pileRow = await db.query('SELECT deck_draw_pile FROM games WHERE id = $1', [gameId]);
+            const pile: number[] = (pileRow.rows[0].deck_draw_pile as unknown[]).map(Number);
+            const eventIndex = pile.findIndex((key) => key < 0);
+            expect(eventIndex).toBeGreaterThanOrEqual(0);
+            const [eventKey] = pile.splice(eventIndex, 1);
+            const demandKey = pile[pile.length - 1];
+            pile.push(eventKey);
+            await db.query('UPDATE games SET deck_draw_pile = $1 WHERE id = $2', [pile, gameId]);
+
+            const result = await PlayerService.deliverLoadForUser(gameId, userId, demand.city, demand.resource, cardId);
+            expectDeliverySuccess(result);
+
+            expect((result as { drawnCardKeys?: number[] }).drawnCardKeys).toEqual([eventKey, demandKey]);
+            expect(result.newCard.id).toBe(demandKey);
+
+            // The drawn event may have left an active effect on the game.
+            await db.query('UPDATE games SET active_event = NULL WHERE id = $1', [gameId]);
+        });
+
+        it('should report the hand a discard gave up and the cards it turned over (#421)', async () => {
+            DemandDeckService.destroyAllInstances();
+
+            const userId = uuidv4();
+            const playerId = uuidv4();
+            await createTestPlayer(gameId, { id: playerId, userId, name: 'DiscardReporter', color: '#876543' });
+            const before = await db.query('SELECT hand FROM players WHERE id = $1', [playerId]);
+            const oldHand: number[] = before.rows[0].hand.map(Number);
+
+            const result = await PlayerService.discardHandForPlayer(gameId, playerId);
+
+            expect(result.discardedHandIds).toEqual(oldHand);
+            // Demand cards are drawn in hand order; any event card drawn is listed negative.
+            expect(result.drawnCardKeys.filter((key) => key > 0)).toEqual(result.newHandIds);
+            expect(result.drawnCardKeys.length).toBeGreaterThanOrEqual(3);
+
+            await db.query('UPDATE games SET active_event = NULL WHERE id = $1', [gameId]);
+        });
+
         it('should undo the last delivery and restore money, load, and the discarded demand card', async () => {
             DemandDeckService.destroyAllInstances();
 
@@ -495,6 +581,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             const delivered = await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,
@@ -556,6 +643,7 @@ describe('PlayerService Integration Tests', () => {
 
             // Deliver load - the payment should partially repay the debt
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             const delivered = await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,
@@ -1588,6 +1676,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             const result = await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,
@@ -1626,6 +1715,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             const result = await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,
@@ -1665,6 +1755,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             const result = await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,
@@ -1704,6 +1795,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             const result = await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,
@@ -1742,6 +1834,7 @@ describe('PlayerService Integration Tests', () => {
             );
 
             await placeTrainAtCity(playerId, demand.city);
+            await putDemandCardOnTopOfDeck(gameId);
             await PlayerService.deliverLoadForUser(
                 gameId,
                 userId,

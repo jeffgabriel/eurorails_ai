@@ -11,6 +11,7 @@ import {
   WorldSnapshot,
   AIActionType,
   TrainType,
+  TrackSegment,
   TurnPlan,
 } from '../../../shared/types/GameTypes';
 import { LoadType } from '../../../shared/types/LoadTypes';
@@ -23,6 +24,7 @@ import { getTrainCapacity, getTrainSpeed } from '../../../shared/services/trainP
 import { getCityNameAtPosition } from '../../../shared/services/cityPositionResolver';
 import { capture as captureSnapshot } from './WorldSnapshotService';
 import { drawOutOfMajorCities } from './majorCityBuildDirection';
+import { recordExecutedStep } from './TurnRecorder';
 
 export interface ExecutionResult {
   success: boolean;
@@ -58,6 +60,17 @@ export interface ExecutionResult {
    * happened" log line for an action the rule layer rejected.
    */
   failedStepIndex?: number;
+  /** Game log only: the track sections a build stored, in the order built. */
+  builtSegments?: TrackSegment[];
+  /**
+   * Game log only: every card this action turned over, in order, in the
+   * `deck_draw_pile` encoding (an event card is minus its id).
+   */
+  drawnCards?: number[];
+  /** Game log only: the hand a discard gave up. */
+  discardedCards?: number[];
+  /** Game log only: whether a train purchase was an upgrade or a crossgrade. */
+  upgradeKind?: 'upgrade' | 'crossgrade';
 }
 
 export class TurnExecutor {
@@ -128,8 +141,7 @@ export class TurnExecutor {
       };
     }
 
-    const option = TurnExecutor.planToOption(plan);
-    const result = await TurnExecutor.execute(option, snapshot);
+    const result = await TurnExecutor.executeRecorded(plan, snapshot);
 
     // JIRA-258: tag single-action failures with the (only) step's index so the
     // log builder can tell apart "delivery happened" from "delivery attempted
@@ -162,6 +174,27 @@ export class TurnExecutor {
       }
     }
 
+    return result;
+  }
+
+  /**
+   * Run one plan step through execute() and note the outcome in the turn's
+   * record for the game log. The result, or the error thrown, is passed on
+   * unchanged.
+   */
+  private static async executeRecorded(
+    step: TurnPlan,
+    snapshot: WorldSnapshot,
+  ): Promise<ExecutionResult> {
+    const option = TurnExecutor.planToOption(step);
+    let result: ExecutionResult;
+    try {
+      result = await TurnExecutor.execute(option, snapshot);
+    } catch (stepError) {
+      recordExecutedStep(step, null, stepError instanceof Error ? stepError.message : String(stepError));
+      throw stepError;
+    }
+    recordExecutedStep(step, result);
     return result;
   }
 
@@ -285,11 +318,9 @@ export class TurnExecutor {
         }
       }
 
-      const option = TurnExecutor.planToOption(step);
-
       let result: ExecutionResult;
       try {
-        result = await TurnExecutor.execute(option, snapshot);
+        result = await TurnExecutor.executeRecorded(step, snapshot);
       } catch (stepError) {
         // Catch thrown errors from individual steps (e.g., PlayerService.deliverLoadForUser
         // throwing "Demand does not match delivery"). Return a failure result instead of
@@ -456,6 +487,7 @@ export class TurnExecutor {
       segmentsBuilt: newSegments.length,
       remainingMoney,
       durationMs,
+      builtSegments: newSegments,
     };
   }
 
@@ -877,6 +909,7 @@ export class TurnExecutor {
       // Delivery always draws exactly one demand card (plus any event cards processed)
       cardsDrawnDuringAction: deliverResult.cardsDrawnDuringAction,
       loadsLostToEvents,
+      drawnCards: deliverResult.drawnCardKeys,
     };
   }
 
@@ -1029,6 +1062,7 @@ export class TurnExecutor {
       segmentsBuilt: 0,
       remainingMoney,
       durationMs: Date.now() - startTime,
+      upgradeKind: kind,
     };
   }
 
@@ -1044,7 +1078,7 @@ export class TurnExecutor {
     console.warn(`[TurnExecutor] DiscardHand: discarding ${snapshot.bot.demandCards.length} demand cards (turn ${snapshot.turnNumber})`);
 
     // Delegate to PlayerService — handles discard, draw, and DB update
-    const { newHandIds } = await PlayerService.discardHandForPlayer(
+    const { newHandIds, discardedHandIds, drawnCardKeys } = await PlayerService.discardHandForPlayer(
       snapshot.gameId,
       snapshot.bot.playerId,
     );
@@ -1081,6 +1115,8 @@ export class TurnExecutor {
       segmentsBuilt: 0,
       remainingMoney: snapshot.bot.money,
       durationMs: Date.now() - startTime,
+      discardedCards: discardedHandIds,
+      drawnCards: drawnCardKeys,
     };
   }
 

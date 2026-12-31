@@ -1455,7 +1455,7 @@ export class PlayerService {
     cardId: number
   ): Promise<
     | { restricted: true; reason: string }
-    | { restricted?: false; payment: number; repayment: number; updatedMoney: number; updatedDebtOwed: number; updatedLoads: LoadType[]; loadsLostToEvents: LoadType[]; newCard: DemandCard; cardsDrawnDuringAction: number }
+    | { restricted?: false; payment: number; repayment: number; updatedMoney: number; updatedDebtOwed: number; updatedLoads: LoadType[]; loadsLostToEvents: LoadType[]; newCard: DemandCard; cardsDrawnDuringAction: number; drawnCardKeys: number[] }
   > {
     const client = await db.connect();
     const discardedEventCardIds: number[] = [];
@@ -1635,7 +1635,10 @@ export class PlayerService {
       await PlayerService.flushEventEmissions();
       // cardsDrawnDuringAction = 1 demand card drawn + any event cards processed along the way
       const cardsDrawnDuringAction = 1 + discardedEventCardIds.length;
-      return { payment, repayment, updatedMoney, updatedDebtOwed, updatedLoads: settledLoads, loadsLostToEvents, newCard, cardsDrawnDuringAction };
+      // Every card turned over, in order, in the deck's pile encoding (an event
+      // card is minus its id). For the bot game log; nothing reads it to decide.
+      const drawnCardKeys = [...discardedEventCardIds.map((id) => -id), newCard.id];
+      return { payment, repayment, updatedMoney, updatedDebtOwed, updatedLoads: settledLoads, loadsLostToEvents, newCard, cardsDrawnDuringAction, drawnCardKeys };
     } catch (error) {
       PlayerService.pendingEmissions.length = 0;
       // The deck is persisted in this transaction, so ROLLBACK also restores it.
@@ -2381,14 +2384,16 @@ export class PlayerService {
    * the hand and the deck in the caller's transaction.
    * Does NOT validate turns or advance the game turn — callers handle that.
    *
-   * @returns newHandIds (persisted to DB).
+   * @returns newHandIds (persisted to DB), and drawnCardKeys: every card turned
+   *   over, in order, in the deck's pile encoding (an event card is minus its
+   *   id). drawnCardKeys is for the bot game log; nothing reads it to decide.
    */
   private static async discardHandCore(
     gameId: string,
     playerId: string,
     handIds: number[],
     client: import("pg").PoolClient
-  ): Promise<{ newHandIds: number[] }> {
+  ): Promise<{ newHandIds: number[]; drawnCardKeys: number[] }> {
     const demandDeckService = await DemandDeckService.loadForGame(gameId, client);
     // Discard old hand (must be currently dealt).
     for (const id of handIds) {
@@ -2398,11 +2403,13 @@ export class PlayerService {
     // Draw replacement hand (future-proof loop structure).
     // Event cards drawn during this process are discarded and replaced.
     const newCards: DemandCard[] = [];
+    const drawnCardKeys: number[] = [];
     while (newCards.length < 3) {
       const result = demandDeckService.drawCard();
       if (!result) {
         throw new Error("Failed to draw new demand card");
       }
+      drawnCardKeys.push(result.type === 'event' ? -result.card.id : result.card.id);
       if (result.type === 'event') {
         // Process the event card via EventCardService (replaces Project 1 discard stub)
         console.info(`[discardHandCore] Drew event card ${result.card.id} — processing via EventCardService`);
@@ -2423,7 +2430,7 @@ export class PlayerService {
     );
     await demandDeckService.persist(client);
 
-    return { newHandIds };
+    return { newHandIds, drawnCardKeys };
   }
 
   /**
@@ -2434,7 +2441,7 @@ export class PlayerService {
   static async discardHandForPlayer(
     gameId: string,
     playerId: string
-  ): Promise<{ newHandIds: number[] }> {
+  ): Promise<{ newHandIds: number[]; discardedHandIds: number[]; drawnCardKeys: number[] }> {
     const client = await db.connect();
     try {
       await client.query("BEGIN");
@@ -2461,7 +2468,11 @@ export class PlayerService {
 
       await client.query("COMMIT");
       await PlayerService.flushEventEmissions();
-      return { newHandIds: coreResult.newHandIds };
+      return {
+        newHandIds: coreResult.newHandIds,
+        discardedHandIds: handIds,
+        drawnCardKeys: coreResult.drawnCardKeys,
+      };
     } catch (err) {
       PlayerService.pendingEmissions.length = 0;
       // The deck is persisted in this transaction, so ROLLBACK also restores it.
