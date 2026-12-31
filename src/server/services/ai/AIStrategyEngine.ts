@@ -732,6 +732,9 @@ export class AIStrategyEngine {
       logPhase('LLM Decision', [], null, null, llmFields);
 
       // ── Stage 5: Execute the plan ──
+      // The plan's step order is noted first: the game log orders the executed
+      // actions by it, also when the turn fails after they are carried out.
+      recordFinalSteps(finalPlan.type === 'MultiAction' ? finalPlan.steps : [finalPlan]);
       const result = await TurnExecutor.executePlan(finalPlan, snapshot);
 
       // Log execution phase
@@ -990,7 +993,6 @@ export class AIStrategyEngine {
       const loadsDelivered: Array<{ loadType: string; city: string; payment: number; cardId: number }> = [...autoDeliveredLoads];
       const loadsPickedUp: Array<{ loadType: string; city: string }> = [];
       const allSteps = finalPlan.type === 'MultiAction' ? finalPlan.steps : [finalPlan];
-      recordFinalSteps(allSteps);
       const majorCityLookupForLog = getMajorCityLookup();
       // JIRA-258: walk only steps that actually executed. When result.success
       // is false, result.failedStepIndex marks the step that the rule layer

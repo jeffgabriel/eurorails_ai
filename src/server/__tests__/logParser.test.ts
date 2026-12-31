@@ -1,4 +1,4 @@
-import { loadNdjsonLog, inferDecisionSource, isLlmModel, isValidGameId, listGameLogs, parseTurnRange, fmt, secs, loc } from '../services/logParser';
+import { loadNdjsonLog, inferDecisionSource, isLlmModel, isValidGameId, listGameLogs, loadGameLog, parseTurnRange, fmt, secs, loc } from '../services/logParser';
 import { GameTurnLogEntry } from '../services/ai/GameLogger';
 
 // Mock fs module
@@ -15,6 +15,28 @@ import { readFileSync, readdirSync, statSync } from 'fs';
 const mockReadFileSync = readFileSync as jest.MockedFunction<typeof readFileSync>;
 const mockReaddirSync = readdirSync as jest.MockedFunction<typeof readdirSync>;
 const mockStatSync = statSync as jest.MockedFunction<typeof statSync>;
+
+/** The log of a finished game: two turn lines, then the closing game_end line. */
+function completedLog(): string {
+  const turn = (n: number): string => JSON.stringify({
+    turn: n,
+    playerId: 'p1',
+    playerName: 'Bot-A',
+    action: 'MoveTrain',
+    success: true,
+    segmentsBuilt: 0,
+    cost: 0,
+    durationMs: 100,
+  });
+  const gameEnd = JSON.stringify({
+    type: 'game_end',
+    timestamp: '2025-01-01T00:00:00.000Z',
+    winnerPlayerId: 'p1',
+    turns: 2,
+    players: [{ playerId: 'p1', seat: 0, isBot: true, money: 250, debt: 0, connectedMajorCities: 7, turns: 2 }],
+  });
+  return [turn(1), turn(2), gameEnd].join('\n');
+}
 
 describe('logParser', () => {
   afterEach(() => {
@@ -186,6 +208,19 @@ describe('logParser', () => {
       expect(result[0].models).toEqual(['claude-haiku-3-5']);
     });
 
+    it('should not count the closing game_end line of a finished game as a turn', () => {
+      mockReaddirSync.mockReturnValue([
+        'game-abc123.ndjson' as unknown as ReturnType<typeof readdirSync>[0],
+      ] as ReturnType<typeof readdirSync>);
+      mockStatSync.mockReturnValue({ mtime: new Date('2025-01-01') } as ReturnType<typeof statSync>);
+      mockReadFileSync.mockReturnValue(completedLog());
+
+      const result = listGameLogs('/logs');
+
+      expect(result[0].turnCount).toBe(2);
+      expect(result[0].players).toEqual(['Bot-A']);
+    });
+
     it('should sort by lastModified descending', () => {
       mockReaddirSync.mockReturnValue([
         'game-old.ndjson' as unknown as ReturnType<typeof readdirSync>[0],
@@ -202,6 +237,18 @@ describe('logParser', () => {
 
       expect(result[0].gameId).toBe('new');
       expect(result[1].gameId).toBe('old');
+    });
+  });
+
+  describe('loadGameLog', () => {
+    it('should return only the turn lines of a finished game', () => {
+      mockReadFileSync.mockReturnValue(completedLog());
+
+      const result = loadGameLog('abc123', '/logs');
+
+      expect(result).toHaveLength(2);
+      expect(result!.map(entry => entry.turn)).toEqual([1, 2]);
+      expect(result!.every(entry => typeof entry.playerId === 'string')).toBe(true);
     });
   });
 

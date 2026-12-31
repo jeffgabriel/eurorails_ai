@@ -244,6 +244,8 @@ import { emitToGame } from '../../services/socketService';
 import { getMemory, updateMemory } from '../../services/ai/BotMemory';
 import { loadGridPoints } from '../../services/MapTopology';
 import { PlayerService } from '../../services/playerService';
+import { TurnExecutor } from '../../services/ai/TurnExecutor';
+import { recordExecutedStep } from '../../services/ai/TurnRecorder';
 import { initTurnLog, logPhase, setTurnLogTurn } from '../../services/ai/DecisionLogger';
 import {
   AIActionType,
@@ -3460,6 +3462,36 @@ describe('AIStrategyEngine.takeTurn (Integration)', () => {
       expect(result.secondaryDelivery).toBeUndefined();
       // Loads should remain unchanged
       expect(snapshot.bot.loads).toEqual(['Hops', 'Wine']);
+    });
+
+    it('logs the executed actions in plan order when the turn fails after carrying them out', async () => {
+      setupWithRoute({}, []);
+      const move = { type: AIActionType.MoveTrain, path: [{ row: 10, col: 10 }, { row: 10, col: 11 }], fees: new Set<string>(), totalFee: 0 };
+      const deliver = { type: AIActionType.DeliverLoad, load: 'Steel', city: 'Berlin', cardId: 1, payout: 20 };
+      mockTurnExecutorPlannerExecute.mockResolvedValue(mockTurnExecResult({
+        plan: { type: 'MultiAction', steps: [move, deliver] },
+        routeComplete: false,
+        routeAbandoned: false,
+        updatedRoute: null,
+      }));
+      // The delivery was stored ahead of the move that reaches its city, as an
+      // early-executed delivery is; then a write after the plan ran fails.
+      const executed = { success: true, action: AIActionType.DeliverLoad, cost: 0, segmentsBuilt: 0, remainingMoney: 70, durationMs: 1 };
+      const executeSpy = jest.spyOn(TurnExecutor, 'executePlan').mockImplementation(async () => {
+        recordExecutedStep(deliver as any, executed as any);
+        recordExecutedStep(move as any, { ...executed, action: AIActionType.MoveTrain } as any);
+        return executed as any;
+      });
+      mockUpdateMemory.mockRejectedValueOnce(new Error('memory write failed'));
+
+      try {
+        const result = await AIStrategyEngine.takeTurn('game-1', 'bot-1');
+
+        expect(result.success).toBe(false);
+        expect(result.executedTimeline?.map(step => step.type)).toEqual(['move', 'deliver']);
+      } finally {
+        executeSpy.mockRestore();
+      }
     });
   });
 
