@@ -42,7 +42,7 @@ import { computeBuildSegments } from './computeBuildSegments';
 import { LLMStrategyBrain } from './LLMStrategyBrain';
 import { ActionResolver } from './ActionResolver';
 import { TurnExecutorPlanner, CompositionTrace, RouteAbandonRecord, AbandonReason } from './TurnExecutorPlanner';
-import { TurnExecutor } from './TurnExecutor';
+import { TurnExecutor, ExecutionResult } from './TurnExecutor';
 import { PostDeliveryReplanner, PostDeliveryOutcome } from './PostDeliveryReplanner';
 
 /**
@@ -278,10 +278,8 @@ export class MovementPhasePlanner {
           const pickupPlan = actionResult.plan!;
           if (pickupPlan.type === AIActionType.PickupLoad) {
             try {
-              const earlyPickupResult = await TurnExecutor.executePlan(pickupPlan, snapshot);
-              if (earlyPickupResult.success) {
-                (pickupPlan as { preExecuted?: boolean }).preExecuted = true;
-              } else {
+              const earlyPickupResult = await MovementPhasePlanner.executePendingPlans(plans, snapshot, context);
+              if (!earlyPickupResult.success) {
                 console.warn(
                   `${tag} JIRA-220 early pickup execution failed ` +
                   `(${earlyPickupResult.error ?? 'unknown error'}). ` +
@@ -351,12 +349,15 @@ export class MovementPhasePlanner {
           }
 
           // JIRA-173: Early delivery execution
+          // The database must hold the delivery before the refresh below reads
+          // the hand back, or the refresh restores the card just delivered.
+          let deliveryCommitted = false;
           const deliveryPlan = plans[plans.length - 1];
           if (deliveryPlan && deliveryPlan.type === AIActionType.DeliverLoad) {
             try {
-              const earlyExecResult = await TurnExecutor.executePlan(deliveryPlan, snapshot);
+              const earlyExecResult = await MovementPhasePlanner.executePendingPlans(plans, snapshot, context);
               if (earlyExecResult.success) {
-                (deliveryPlan as { preExecuted?: boolean }).preExecuted = true;
+                deliveryCommitted = true;
                 snapshot.bot.money = earlyExecResult.remainingMoney;
                 context.money = snapshot.bot.money;
                 // Cargo a drawn Derailment took must leave the working state as
@@ -368,21 +369,23 @@ export class MovementPhasePlanner {
               } else {
                 console.warn(
                   `${tag} JIRA-173: Early delivery execution failed (${earlyExecResult.error ?? 'unknown error'}). ` +
-                  `Falling back to deferred execution — JIRA-165 refresh will use stale snapshot. ` +
+                  `Falling back to deferred execution — keeping the locally-filtered demands. ` +
                   `JIRA-185: context.money remains stale (pre-delivery value).`,
                 );
               }
             } catch (earlyExecErr) {
               console.warn(
                 `${tag} JIRA-173: Early delivery execution threw (${(earlyExecErr as Error).message}). ` +
-                `Falling back to deferred execution — JIRA-165 refresh will use stale snapshot. ` +
+                `Falling back to deferred execution — keeping the locally-filtered demands. ` +
                 `JIRA-185: context.money remains stale (pre-delivery value).`,
               );
             }
           }
 
-          // JIRA-165: Refresh demands from DB after delivery
-          if (gridPoints && gridPoints.length > 0) {
+          // JIRA-165: Refresh demands from DB after delivery. Skipped when the
+          // delivery is not in the database yet: the hand read back would still
+          // hold the delivered card, and the replan would route to it again.
+          if (deliveryCommitted && gridPoints && gridPoints.length > 0) {
             try {
               const freshSnapshot = await capture(snapshot.gameId, snapshot.bot.playerId);
               freshSnapshot.bot.loads = [...context.loads];
@@ -850,6 +853,43 @@ export class MovementPhasePlanner {
     }
 
     return MovementPhasePlanner.makeResult(activeRoute, plans, hasDelivery, lastMoveTargetCity, deliveriesThisTurn, snapshot, context, false, false, replanLlmLog, replanSystemPrompt, replanUserPrompt, pendingUpgradeAction, upgradeSuppressionReason);
+  }
+
+  /**
+   * Carry out, in plan order, every step planned so far that has not run yet,
+   * and mark each one done so the end-of-turn flush skips it.
+   *
+   * A pickup or delivery is checked against where the database has the train,
+   * so the moves planned before it must be stored first. Stops at the first
+   * step that fails and returns its result; otherwise returns the result of
+   * the last step.
+   */
+  private static async executePendingPlans(
+    plans: TurnPlan[],
+    snapshot: WorldSnapshot,
+    context: GameContext,
+  ): Promise<ExecutionResult> {
+    let lastResult: ExecutionResult = {
+      success: true,
+      action: AIActionType.PassTurn,
+      cost: 0,
+      segmentsBuilt: 0,
+      remainingMoney: snapshot.bot.money,
+      durationMs: 0,
+    };
+    for (const plan of plans) {
+      const pending = plan as TurnPlan & { preExecuted?: boolean };
+      if (pending.preExecuted) continue;
+      lastResult = await TurnExecutor.executePlan(plan, snapshot);
+      if (!lastResult.success) return lastResult;
+      pending.preExecuted = true;
+      if (plan.type === AIActionType.MoveTrain && typeof lastResult.remainingMoney === 'number') {
+        // Track use fees are charged when the move is stored.
+        snapshot.bot.money = lastResult.remainingMoney;
+        context.money = lastResult.remainingMoney;
+      }
+    }
+    return lastResult;
   }
 
   /**

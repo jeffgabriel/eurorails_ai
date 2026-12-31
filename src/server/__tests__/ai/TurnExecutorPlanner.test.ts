@@ -3330,6 +3330,135 @@ describe('TurnExecutorPlanner.execute — JIRA-173 early delivery execution', ()
     // But capture() should NOT be called (JIRA-165 gate)
     expect(mockCapture).not.toHaveBeenCalled();
   });
+
+  it('stores the move that reached the city before the delivery, in plan order', async () => {
+    // The server only accepts a delivery from a train it has at the city, so
+    // the move planned before the delivery has to be in the database first.
+    const movePlan = {
+      type: AIActionType.MoveTrain,
+      path: [{ row: 1, col: 1 }, { row: 2, col: 2 }],
+      fees: new Set<string>(),
+      totalFee: 0,
+    };
+    const deliverPlan = {
+      type: AIActionType.DeliverLoad,
+      load: 'Coal',
+      city: 'Berlin',
+      cardId: 1,
+      payout: 8,
+    };
+    mockResolveMove.mockResolvedValue({ success: true, plan: movePlan });
+    mockResolve.mockResolvedValue({ success: true, plan: deliverPlan });
+
+    const route = makeRoute({
+      stops: [makeStop('deliver', 'Berlin', 'Coal')],
+      currentStopIndex: 0,
+    });
+    const context = makeContext({
+      position: { city: 'Paris', row: 1, col: 1 },
+      citiesOnNetwork: ['Berlin'],
+      speed: 9,
+      loads: ['Coal'],
+    });
+    const snapshot = makeSnapshot();
+    const gridPoints = [{ row: 2, col: 2, city: { name: 'Berlin' } }] as any;
+
+    const result = await TurnExecutorPlanner.execute(route, snapshot, context, undefined, gridPoints);
+
+    const executedTypes = mockTurnExecutorExecutePlan.mock.calls.map(call => call[0].type);
+    expect(executedTypes).toEqual([AIActionType.MoveTrain, AIActionType.DeliverLoad]);
+    // Both are marked done, so the end-of-turn flush runs neither again.
+    const moveInResult = result.plans.find(p => p.type === AIActionType.MoveTrain);
+    const deliveryInResult = result.plans.find(p => p.type === AIActionType.DeliverLoad);
+    expect((moveInResult as any).preExecuted).toBe(true);
+    expect((deliveryInResult as any).preExecuted).toBe(true);
+    // The hand is read back only now that the delivery is stored.
+    expect(mockCapture).toHaveBeenCalled();
+  });
+
+  it('does not attempt the delivery early when the move before it is refused', async () => {
+    const movePlan = {
+      type: AIActionType.MoveTrain,
+      path: [{ row: 1, col: 1 }, { row: 2, col: 2 }],
+      fees: new Set<string>(),
+      totalFee: 0,
+    };
+    const deliverPlan = {
+      type: AIActionType.DeliverLoad,
+      load: 'Coal',
+      city: 'Berlin',
+      cardId: 1,
+      payout: 8,
+    };
+    mockResolveMove.mockResolvedValue({ success: true, plan: movePlan });
+    mockResolve.mockResolvedValue({ success: true, plan: deliverPlan });
+    mockTurnExecutorExecutePlan.mockResolvedValue({
+      success: false,
+      action: 'MoveTrain',
+      cost: 0,
+      segmentsBuilt: 0,
+      remainingMoney: 100,
+      durationMs: 1,
+      error: 'Move refused',
+    });
+
+    const route = makeRoute({
+      stops: [makeStop('deliver', 'Berlin', 'Coal')],
+      currentStopIndex: 0,
+    });
+    const context = makeContext({
+      position: { city: 'Paris', row: 1, col: 1 },
+      citiesOnNetwork: ['Berlin'],
+      speed: 9,
+      loads: ['Coal'],
+    });
+    const snapshot = makeSnapshot();
+    const gridPoints = [{ row: 2, col: 2, city: { name: 'Berlin' } }] as any;
+
+    const result = await TurnExecutorPlanner.execute(route, snapshot, context, undefined, gridPoints);
+
+    expect(mockTurnExecutorExecutePlan).toHaveBeenCalledTimes(1);
+    expect(mockTurnExecutorExecutePlan.mock.calls[0][0].type).toBe(AIActionType.MoveTrain);
+    expect(result.plans.every(p => (p as any).preExecuted === undefined)).toBe(true);
+  });
+
+  it('does not read the hand back from the database when the delivery was not stored', async () => {
+    // The stored hand still holds the delivered card; reading it back would
+    // put that card in front of the replan again.
+    const deliverPlan = {
+      type: AIActionType.DeliverLoad,
+      load: 'Coal',
+      city: 'Berlin',
+      cardId: 1,
+      payout: 8,
+    };
+    mockResolve.mockResolvedValue({ success: true, plan: deliverPlan });
+    mockTurnExecutorExecutePlan.mockResolvedValue({
+      success: false,
+      action: 'DeliverLoad',
+      cost: 0,
+      segmentsBuilt: 0,
+      remainingMoney: 100,
+      durationMs: 1,
+      error: 'Invalid delivery: train is not at Berlin',
+    });
+
+    const route = makeRoute({
+      stops: [makeStop('deliver', 'Berlin', 'Coal')],
+      currentStopIndex: 0,
+    });
+    const context = makeContext({
+      position: { city: 'Berlin', row: 2, col: 2 },
+      loads: ['Coal'],
+    });
+    const snapshot = makeSnapshot();
+    const fakeGridPoints = [{ row: 1, col: 1, name: 'TestCity' }] as any;
+
+    await TurnExecutorPlanner.execute(route, snapshot, context, undefined, fakeGridPoints);
+
+    expect(mockCapture).not.toHaveBeenCalled();
+    expect(mockRebuildDemands).not.toHaveBeenCalled();
+  });
 });
 
 // ── execute() — ferry arrival guard ───────────────────────────────────────

@@ -251,25 +251,35 @@ export class NewRoutePlanner {
       // ── D5: JIRA-89 — Dead load check + secondary delivery planning ──
       const trainCapacity = TRAIN_PROPERTIES[snapshot.bot.trainType as TrainType]?.capacity ?? 2;
       const deadLoads = TurnExecutorPlanner.findDeadLoads(snapshot.bot.loads, snapshot.bot.resolvedDemands);
-      const deadLoadDropPlans: TurnPlanDropLoad[] = [];
       if (deadLoads.length > 0 && snapshot.bot.position) {
         // Check if bot is at a city (can only drop at cities)
         const gridPointsMap = loadGridPointsMap();
         const posKey = `${snapshot.bot.position.row},${snapshot.bot.position.col}`;
         const botCity = gridPointsMap.get(posKey)?.name;
         if (botCity) {
-          for (const load of deadLoads) {
-            deadLoadDropPlans.push({ type: AIActionType.DropLoad, load, city: botCity });
-          }
           secondaryDeliveryLog = { action: 'dead_load_drop', reasoning: `Dropped dead loads: ${deadLoads.join(', ')}`, deadLoadsDropped: deadLoads };
 
-          // JIRA-89 fix: Create DropLoad actions and mutate snapshot
+          // Drop each dead load now, while the train is still at this city: the
+          // route planned below may store its moves before the turn's plan runs.
+          // The drop stays in the plan, marked done, so the turn still shows it.
           for (const deadLoad of deadLoads) {
-            deadLoadDropActions.push({
+            const dropPlan: TurnPlanDropLoad & { preExecuted?: boolean } = {
               type: AIActionType.DropLoad,
               load: deadLoad,
               city: botCity,
-            });
+            };
+            deadLoadDropActions.push(dropPlan);
+            try {
+              const dropResult = await TurnExecutor.executePlan(dropPlan, snapshot);
+              if (dropResult.success) {
+                dropPlan.preExecuted = true;
+              } else {
+                console.warn(`${tag} [JIRA-89] Drop of dead load ${deadLoad} at ${botCity} failed: ${dropResult.error ?? 'unknown error'}. Left for the end of the turn.`);
+              }
+            } catch (dropErr) {
+              console.warn(`${tag} [JIRA-89] Drop of dead load ${deadLoad} at ${botCity} threw: ${(dropErr as Error).message}. Left for the end of the turn.`);
+            }
+            // The rest of the turn is planned without the load either way.
             const dropIndex = snapshot.bot.loads.indexOf(deadLoad);
             if (dropIndex >= 0) {
               snapshot.bot.loads.splice(dropIndex, 1);
@@ -395,17 +405,11 @@ export class NewRoutePlanner {
       const execResult = await TurnExecutorPlanner.execute(activeRoute, snapshot, context, brain, gridPoints);
 
       // Convert TurnExecutorResult.plans[] to a single TurnPlan
-      let execPlan: TurnPlan = execResult.plans.length === 0
+      const execPlan: TurnPlan = execResult.plans.length === 0
         ? { type: AIActionType.PassTurn as const }
         : execResult.plans.length === 1
           ? execResult.plans[0]
           : { type: 'MultiAction' as const, steps: execResult.plans };
-
-      // JIRA-89: Prepend dead load drops to the route plan so they execute first
-      if (deadLoadDropPlans.length > 0) {
-        const routeSteps = execPlan.type === 'MultiAction' ? execPlan.steps : [execPlan];
-        execPlan = { type: 'MultiAction' as const, steps: [...deadLoadDropPlans, ...routeSteps] };
-      }
 
       decision = {
         plan: execPlan,
