@@ -6,7 +6,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join, basename } from 'path';
-import { GameTurnLogEntry } from './ai/GameLogger';
+import { GameEndLogEntry, GameTurnLogEntry } from './ai/GameLogger';
 import { LLMTranscriptEntry } from './ai/LLMTranscriptLogger';
 
 const LOGS_DIR = join(process.cwd(), 'logs');
@@ -113,6 +113,15 @@ export function loc(pos: { row: number; col: number; cityName?: string } | null 
 }
 
 /**
+ * The turn lines of a game log. A finished game's log closes with a
+ * `game_end` line, which is not a turn and is left out.
+ */
+export function loadGameTurns(filePath: string): GameTurnLogEntry[] {
+  return loadNdjsonLog<GameTurnLogEntry | GameEndLogEntry>(filePath)
+    .filter((entry): entry is GameTurnLogEntry => !('type' in entry && entry.type === 'game_end'));
+}
+
+/**
  * List all game logs in the logs directory with summary metadata.
  * Returns sorted by lastModified descending (most recent first).
  */
@@ -130,7 +139,7 @@ export function listGameLogs(logsDir: string = LOGS_DIR): GameLogSummary[] {
     try {
       const stat = statSync(filePath);
       const gameId = fileName.replace(/^game-/, '').replace(/\.ndjson$/, '');
-      const entries = loadNdjsonLog<GameTurnLogEntry>(filePath);
+      const entries = loadGameTurns(filePath);
       const players = Array.from(new Set(entries.map(e => e.playerName ?? e.playerId)));
       const models = Array.from(new Set(
         entries
@@ -165,7 +174,7 @@ export function loadGameLog(gameId: string, logsDir: string = LOGS_DIR): GameTur
   } catch {
     return null;
   }
-  return loadNdjsonLog<GameTurnLogEntry>(filePath);
+  return loadGameTurns(filePath);
 }
 
 /**

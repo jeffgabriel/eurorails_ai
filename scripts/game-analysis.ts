@@ -79,12 +79,13 @@ interface LlmTranscriptEntry {
   totalAttempts: number;
 }
 
+/** The turn lines of a game log. The closing `game_end` line of a finished game is not a turn. */
 function loadLog(filePath: string): TurnEntry[] {
   const raw = fs.readFileSync(filePath, 'utf8').trim();
   if (!raw) return [];
   return raw.split('\n').map(line => {
     try { return JSON.parse(line); } catch { return null; }
-  }).filter(Boolean) as TurnEntry[];
+  }).filter(entry => entry && entry.type !== 'game_end') as TurnEntry[];
 }
 
 /**

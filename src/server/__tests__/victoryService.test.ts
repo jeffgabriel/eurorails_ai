@@ -8,6 +8,8 @@ import type { TrackSegment } from '../../shared/types/TrackTypes';
 
 jest.mock('../db', () => ({ db: { query: jest.fn() } }));
 jest.mock('../services/trackService');
+// The closing line of the bot game log has its own tests (GameStateLogCapture.test.ts).
+jest.mock('../services/ai/GameStateLogCapture', () => ({ logGameEnd: jest.fn() }));
 jest.mock('../services/gameCleanupService', () => ({
   cleanupGameState: jest.fn().mockResolvedValue(undefined),
 }));

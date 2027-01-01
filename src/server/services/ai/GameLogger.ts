@@ -1,7 +1,8 @@
 /**
  * GameLogger — Append-only NDJSON writer for bot turn debugging.
  *
- * Writes one JSON line per bot turn to `logs/game-{gameId}.ndjson`.
+ * Writes one JSON line per bot turn to `logs/game-{gameId}.ndjson`, and one
+ * closing `game_end` line when a game with bots is won.
  * Designed for fast offline analysis: `Read` the file, `Grep` for fields.
  */
 
@@ -10,6 +11,8 @@ import { join } from 'path';
 import { AIActionType, GameState, TimelineStep } from '../../../shared/types/GameTypes';
 import { VictoryCheckResult } from './BotTurnTrigger';
 import type { EndGameTrace } from './victoryRules';
+import type { LoggedTimelineStep, LoggedRoute } from './TurnRecorder';
+import type { GameLogStateBefore } from './GameStateLogCapture';
 
 const LOGS_DIR = join(process.cwd(), 'logs');
 
@@ -23,7 +26,21 @@ export interface GameTurnLogEntry {
   turn: number;
   playerId: string;
   playerName?: string;
+  /** The bot's index in the game's player list (the order `GET /api/game/:id` returns). */
+  seat?: number;
   timestamp: string;
+
+  /**
+   * The position before the bot's turn began, read before any of the turn's
+   * writes. Only written when GAME_LOG_FULL_STATE is on (it is large).
+   */
+  stateBefore?: GameLogStateBefore;
+  /**
+   * The route this turn set out to follow, before any of it was carried out;
+   * null when the turn followed no route. `activeRoute` is the route left
+   * after the turn.
+   */
+  routePlanned?: LoggedRoute | null;
 
   // Position & Movement
   positionStart?: { row: number; col: number; cityName?: string } | null;
@@ -155,7 +172,12 @@ export interface GameTurnLogEntry {
   actionBreakdown?: Array<{ action: AIActionType; actor: 'llm' | 'system' | 'heuristic'; detail?: string }>;
   llmCallIds?: string[];
   llmSummary?: { callCount: number; totalLatencyMs: number; totalTokens: { input: number; output: number }; callers: string[] };
-  actionTimeline?: TimelineStep[];
+  /**
+   * The steps the turn executed, in the order they apply to the game, each
+   * with what the server returned for it. Falls back to the plan-built client
+   * timeline for a result that carries no execution record.
+   */
+  actionTimeline?: Array<TimelineStep | LoggedTimelineStep>;
   originalPlan?: { action: string; reasoning: string };
   advisorUsedFallback?: boolean;
   // JIRA-148: Initial build planner evaluated options (only on initial build turns)
@@ -220,21 +242,76 @@ export interface GameTurnLogEntry {
   pendingFloodRebuilds?: import('../../../shared/types/GameTypes').TrackSegment[];
 }
 
+/** The closing line of a game's log, written once when the game is won. */
+export interface GameEndLogEntry {
+  type: 'game_end';
+  timestamp: string;
+  winnerPlayerId: string | null;
+  /** The highest turn number any player reached. */
+  turns: number;
+  players: Array<{
+    playerId: string;
+    seat: number;
+    isBot: boolean;
+    money: number;
+    debt: number;
+    connectedMajorCities: number;
+    turns: number;
+  }>;
+}
+
+/**
+ * Lines waiting to be written. One line is written at a time, in the order
+ * the calls were made, so a game's closing line can never land ahead of the
+ * turn line queued before it. A write that fails is reported and dropped.
+ */
+const pendingWrites: Array<{ gameId: string; line: string }> = [];
+let writing = false;
+
+function writeNext(): void {
+  const next = pendingWrites.shift();
+  if (!next) {
+    writing = false;
+    return;
+  }
+  writing = true;
+  try {
+    ensureDir();
+    const filePath = join(LOGS_DIR, `game-${next.gameId}.ndjson`);
+    appendFile(filePath, next.line, 'utf8', (err) => {
+      if (err) {
+        console.error(`[GameLogger] Failed to write log line for game ${next.gameId}:`, err.message);
+      }
+      writeNext();
+    });
+  } catch (err) {
+    console.error(`[GameLogger] Failed to write log line for game ${next.gameId}:`, err instanceof Error ? err.message : err);
+    writeNext();
+  }
+}
+
+/** Queue one entry as a line of the game's NDJSON file. Best-effort: never throws. */
+function appendLine(gameId: string, entry: GameTurnLogEntry | GameEndLogEntry): void {
+  try {
+    pendingWrites.push({ gameId, line: JSON.stringify(entry) + '\n' });
+    if (!writing) writeNext();
+  } catch (err) {
+    console.error(`[GameLogger] Failed to write log line for game ${gameId}:`, err instanceof Error ? err.message : err);
+  }
+}
+
 /**
  * Append a turn log entry to the game's NDJSON file.
  * Best-effort: errors are logged but never thrown.
  */
 export function appendTurn(gameId: string, entry: GameTurnLogEntry): void {
-  try {
-    ensureDir();
-    const filePath = join(LOGS_DIR, `game-${gameId}.ndjson`);
-    const line = JSON.stringify(entry) + '\n';
-    appendFile(filePath, line, 'utf8', (err) => {
-      if (err) {
-        console.error(`[GameLogger] Failed to write turn log for game ${gameId}:`, err.message);
-      }
-    });
-  } catch (err) {
-    console.error(`[GameLogger] Failed to write turn log for game ${gameId}:`, err instanceof Error ? err.message : err);
-  }
+  appendLine(gameId, entry);
+}
+
+/**
+ * Append the closing line of a game's log.
+ * Best-effort: errors are logged but never thrown.
+ */
+export function appendGameEnd(gameId: string, entry: GameEndLogEntry): void {
+  appendLine(gameId, entry);
 }

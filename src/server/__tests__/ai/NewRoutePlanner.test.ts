@@ -549,6 +549,47 @@ describe('NewRoutePlanner.run', () => {
       expect(result.deadLoadDropActions[0].city).toBe('Lyon'); // from gridPointsMap mock
       expect(result.secondaryDeliveryLog?.action).toBe('dead_load_drop');
     });
+
+    it('drops the dead load once, at once, and leaves the route plan without a second drop', async () => {
+      mockFindDeadLoads.mockReturnValue(['Wood']);
+      mockExecutePlan.mockResolvedValue({ success: true });
+      const snapshot = makeSnapshot({ loads: ['Wood'] });
+
+      const result = await NewRoutePlanner.run(
+        snapshot, makeContext(), makeBrain(), gridPoints, makeMemory(), tag,
+        gameId, botPlayerId, BotSkillLevel.Medium,
+      );
+
+      assertPlanResult(result);
+      // Carried out before the route's first turn is planned, while the train is at the city.
+      const dropCalls = mockExecutePlan.mock.calls.filter(call => call[0].type === AIActionType.DropLoad);
+      expect(dropCalls).toHaveLength(1);
+      expect(mockExecutePlan.mock.invocationCallOrder[0]).toBeLessThan(mockExecute.mock.invocationCallOrder[0]);
+      // Marked done: AIStrategyEngine puts it in the turn's plan, and the flush skips it.
+      expect(result.deadLoadDropActions).toHaveLength(1);
+      expect((result.deadLoadDropActions[0] as { preExecuted?: boolean }).preExecuted).toBe(true);
+      // The route's own plan carries no drop of its own.
+      const routeSteps = result.decision.plan.type === 'MultiAction'
+        ? result.decision.plan.steps
+        : [result.decision.plan];
+      expect(routeSteps.some(step => step.type === AIActionType.DropLoad)).toBe(false);
+    });
+
+    it('leaves the drop for the end of the turn when it cannot be carried out at once', async () => {
+      mockFindDeadLoads.mockReturnValue(['Wood']);
+      mockExecutePlan.mockResolvedValue({ success: false, error: 'refused' });
+      const snapshot = makeSnapshot({ loads: ['Wood'] });
+
+      const result = await NewRoutePlanner.run(
+        snapshot, makeContext(), makeBrain(), gridPoints, makeMemory(), tag,
+        gameId, botPlayerId, BotSkillLevel.Medium,
+      );
+
+      assertPlanResult(result);
+      expect(result.deadLoadDropActions).toHaveLength(1);
+      expect((result.deadLoadDropActions[0] as { preExecuted?: boolean }).preExecuted).toBeUndefined();
+      expect(snapshot.bot.loads).not.toContain('Wood');
+    });
   });
 
   describe('Scenario 7 — JIRA-105b upgrade-before-drop accepts upgrade', () => {

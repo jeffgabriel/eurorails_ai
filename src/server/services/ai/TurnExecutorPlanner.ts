@@ -57,6 +57,7 @@ import { ContextBuilder } from './ContextBuilder';
 import { TurnExecutor } from './TurnExecutor';
 import { MovementPhasePlanner } from './MovementPhasePlanner';
 import { BuildPhasePlanner } from './BuildPhasePlanner';
+import { recordRoutePlanned } from './TurnRecorder';
 
 // ── RouteAbandonRecord ───────────────────────────────────────────────────────
 
@@ -268,6 +269,9 @@ export class TurnExecutorPlanner {
     brain?: LLMStrategyBrain | null,
     gridPoints?: GridPoint[],
   ): Promise<TurnExecutorResult> {
+    // Game log only: the route as it stands before this turn carries any of it out.
+    recordRoutePlanned(route, snapshot);
+
     // ── Step 1: Initialise shared trace ──────────────────────────────────
     const trace: CompositionTrace = {
       inputPlan: [],

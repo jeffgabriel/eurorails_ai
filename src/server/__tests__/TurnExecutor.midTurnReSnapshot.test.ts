@@ -84,6 +84,8 @@ jest.mock('../services/ai/WorldSnapshotService', () => ({
 import { TurnExecutor } from '../services/ai/TurnExecutor';
 import { AIActionType, TrainType } from '../../shared/types/GameTypes';
 import { EventCardType } from '../../shared/types/EventCard';
+import { buildExecutedTimeline, runWithTurnRecord } from '../services/ai/TurnRecorder';
+import { loadGridPoints } from '../services/MapTopology';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -215,5 +217,73 @@ describe('TurnExecutor.executePlan — mid-turn re-snapshot', () => {
     await expect(TurnExecutor.executePlan(makeDeliverPlan(), snapshot)).rejects.toThrow('Load not on train');
 
     expect(mockCaptureSnapshot).not.toHaveBeenCalled();
+  });
+});
+
+describe('TurnExecutor.executePlan — turn record for the game log (#421)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetPlayers.mockResolvedValue([]);
+  });
+
+  const delivered = {
+    payment: 20,
+    repayment: 0,
+    updatedMoney: 70,
+    updatedDebtOwed: 0,
+    updatedLoads: [],
+    newCard: { id: 42, demands: [] },
+    drawnCardKeys: [-124, 42],
+  };
+
+  it('records an executed delivery with the cards it turned over', async () => {
+    mockDeliverLoadForUser.mockResolvedValue(delivered);
+    const plan = makeDeliverPlan();
+
+    const record = await runWithTurnRecord(async (turnRecord) => {
+      await TurnExecutor.executePlan(plan, makeSnapshot());
+      return turnRecord;
+    });
+
+    expect(buildExecutedTimeline({ executed: record.executed, finalSteps: [plan] })).toEqual([
+      { type: 'deliver', loadType: 'Coal', city: 'Hamburg', payment: 20, cardId: 1, drawn: [-124, 42] },
+    ]);
+  });
+
+  it('records a step that throws, and still throws', async () => {
+    mockDeliverLoadForUser.mockRejectedValue(new Error('Load not on train'));
+    const plan = makeDeliverPlan();
+
+    const record = await runWithTurnRecord(async (turnRecord) => {
+      await expect(TurnExecutor.executePlan(plan, makeSnapshot())).rejects.toThrow('Load not on train');
+      return turnRecord;
+    });
+
+    expect(record.executed).toEqual([{ step: plan, result: null, error: 'Load not on train' }]);
+  });
+
+  it('records each executed step of a multi-action plan once, and not a step already executed', async () => {
+    mockDeliverLoadForUser.mockResolvedValue(delivered);
+    // A multi-action plan skips a delivery unless the train stands at a named city.
+    jest.mocked(loadGridPoints).mockReturnValueOnce(new Map([['10,10', { name: 'Hamburg' }]]) as any);
+    const early = { ...makeDeliverPlan(), preExecuted: true };
+    const late = makeDeliverPlan();
+
+    const record = await runWithTurnRecord(async (turnRecord) => {
+      await TurnExecutor.executePlan({ type: 'MultiAction', steps: [early, late] } as any, makeSnapshot());
+      return turnRecord;
+    });
+
+    expect(record.executed.map(e => e.step)).toEqual([late]);
+    expect(mockDeliverLoadForUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the same result with or without a turn record', async () => {
+    mockDeliverLoadForUser.mockResolvedValue(delivered);
+
+    const outside = await TurnExecutor.executePlan(makeDeliverPlan(), makeSnapshot());
+    const inside = await runWithTurnRecord(() => TurnExecutor.executePlan(makeDeliverPlan(), makeSnapshot()));
+
+    expect({ ...inside, durationMs: 0 }).toEqual({ ...outside, durationMs: 0 });
   });
 });

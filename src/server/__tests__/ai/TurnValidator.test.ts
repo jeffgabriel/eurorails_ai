@@ -169,6 +169,46 @@ describe('TurnValidator', () => {
       expect(result.hardGates.find(g => g.gate === 'CASH_SUFFICIENCY')?.passed).toBe(true);
     });
 
+    it('should not count again the fee of a move already carried out', () => {
+      // 24M at the start; the move's 4M fee is paid, leaving 20M for a 20M build.
+      const paidMove = {
+        type: AIActionType.MoveTrain,
+        path: [{ row: 1, col: 1 }, { row: 1, col: 2 }],
+        fees: new Set<string>(['opponent-1']),
+        totalFee: 4,
+        preExecuted: true,
+      } as TurnPlan;
+      const plan = multiAction([
+        paidMove,
+        { type: AIActionType.PickupLoad, load: 'Wine', city: 'Berlin' },
+        { type: AIActionType.BuildTrack, segments: [makeSegment(1, 1, 1, 2, 20)] },
+      ]);
+      const result = TurnValidator.validate(plan, makeContext({ money: 20 }), makeSnapshot(20));
+      expect(result.hardGates.find(g => g.gate === 'CASH_SUFFICIENCY')?.passed).toBe(true);
+    });
+
+    it('should still count the fee of a move not yet carried out', () => {
+      const plan = multiAction([
+        { type: AIActionType.MoveTrain, path: [{ row: 1, col: 1 }, { row: 1, col: 2 }], fees: new Set<string>(['opponent-1']), totalFee: 4 },
+        { type: AIActionType.BuildTrack, segments: [makeSegment(1, 1, 1, 2, 20)] },
+      ]);
+      const result = TurnValidator.validate(plan, makeContext({ money: 20 }), makeSnapshot(20));
+      expect(result.hardGates.find(g => g.gate === 'CASH_SUFFICIENCY')?.passed).toBe(false);
+    });
+
+    it('should not count again the payout of a delivery already carried out', () => {
+      // The 18M payout is already in the 18M cash; a 20M build is not covered.
+      const paidDelivery = {
+        type: AIActionType.DeliverLoad, load: 'Wine', city: 'Berlin', cardId: 5, payout: 18, preExecuted: true,
+      } as TurnPlan;
+      const plan = multiAction([
+        paidDelivery,
+        { type: AIActionType.BuildTrack, segments: [makeSegment(1, 1, 1, 2, 20)] },
+      ]);
+      const result = TurnValidator.validate(plan, makeContext({ money: 18 }), makeSnapshot(18));
+      expect(result.hardGates.find(g => g.gate === 'CASH_SUFFICIENCY')?.passed).toBe(false);
+    });
+
     it('should fail when delivery income is insufficient for build cost', () => {
       const plan = multiAction([
         { type: AIActionType.DeliverLoad, load: 'Wine', city: 'Berlin', cardId: 5, payout: 5 },

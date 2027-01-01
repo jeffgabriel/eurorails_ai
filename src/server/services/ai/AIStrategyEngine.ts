@@ -71,6 +71,13 @@ import {
   type FinalVictoryOutcome,
 } from './victoryRules';
 import { isBotInPendingLostTurns } from '../../services/restrictionPredicates';
+import {
+  runWithTurnRecord,
+  recordFinalSteps,
+  buildExecutedTimeline,
+  type LoggedTimelineStep,
+  type LoggedRoute,
+} from './TurnRecorder';
 
 /**
  * @deprecated Use UPGRADE_DELIVERY_THRESHOLD from UpgradeGatingConstants instead.
@@ -123,6 +130,18 @@ export interface BotTurnResult {
   movementPath?: { row: number; col: number }[];
   // Structured action timeline for animated partial turn movements
   actionTimeline?: TimelineStep[];
+  /**
+   * Game log only: the steps this turn executed, with what the server returned
+   * for each (built sections, cards drawn, fees). Unlike `actionTimeline`,
+   * which is built from the plan, this lists only what ran. Always set by
+   * takeTurn; empty when the turn executed nothing but a pass.
+   */
+  executedTimeline?: LoggedTimelineStep[];
+  /**
+   * Game log only: the route this turn set out to follow, before any of it was
+   * carried out. Absent when the turn followed no route.
+   */
+  routePlanned?: LoggedRoute;
   // JIRA-89: Secondary delivery planning log
   secondaryDelivery?: {
     action: string;
@@ -214,8 +233,25 @@ export class AIStrategyEngine {
    *   5. TurnExecutor.executePlan()
    *
    * Falls back to PassTurn on pipeline error.
+   *
+   * The pipeline runs inside a turn record (see TurnRecorder) that notes each
+   * action as it is executed; the record is attached to the result for the
+   * game log and plays no part in the turn itself.
    */
   static async takeTurn(gameId: string, botPlayerId: string): Promise<BotTurnResult> {
+    return runWithTurnRecord(async (record) => {
+      const result = await AIStrategyEngine.runTurn(gameId, botPlayerId);
+      try {
+        result.executedTimeline = buildExecutedTimeline(record);
+        if (record.routePlanned) result.routePlanned = record.routePlanned;
+      } catch (recordError) {
+        console.error('[AIStrategyEngine] Failed to assemble the executed timeline:', recordError instanceof Error ? recordError.message : recordError);
+      }
+      return result;
+    });
+  }
+
+  private static async runTurn(gameId: string, botPlayerId: string): Promise<BotTurnResult> {
     const startTime = Date.now();
     const tag = `[AIStrategy ${gameId.slice(0, 8)}]`;
 
@@ -696,6 +732,9 @@ export class AIStrategyEngine {
       logPhase('LLM Decision', [], null, null, llmFields);
 
       // ── Stage 5: Execute the plan ──
+      // The plan's step order is noted first: the game log orders the executed
+      // actions by it, also when the turn fails after they are carried out.
+      recordFinalSteps(finalPlan.type === 'MultiAction' ? finalPlan.steps : [finalPlan]);
       const result = await TurnExecutor.executePlan(finalPlan, snapshot);
 
       // Log execution phase

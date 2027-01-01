@@ -3,6 +3,7 @@ import { VictoryState, VICTORY_INITIAL_THRESHOLD, VICTORY_TIE_THRESHOLD, VICTORY
 import { TrackService } from './trackService';
 import { TrackSegment } from '../../shared/types/TrackTypes';
 import { cleanupGameState } from './gameCleanupService';
+import { logGameEnd } from './ai/GameStateLogCapture';
 import { WinConditionsService, UnmetWinCondition } from './winConditionsService';
 import { lockPlayerForUserTurn } from './turnGuard';
 import { PlayerService } from './playerService';
@@ -262,6 +263,8 @@ export class VictoryService {
   static async resolveVictory(gameId: string): Promise<ResolveVictoryResult> {
     const result = await VictoryService.resolveVictoryWith(db, gameId);
     if (result.gameOver) {
+      // Closing line of the bot game log (best-effort, read-only).
+      await logGameEnd(gameId, result.winnerId ?? null);
       // Game is over — release per-game in-memory state.
       await cleanupGameState(gameId);
     }
@@ -313,6 +316,8 @@ export class VictoryService {
     }
 
     if (result.gameOver) {
+      // Closing line of the bot game log (best-effort, read-only; after the commit).
+      await logGameEnd(gameId, result.winnerId ?? null);
       // Game is over — release per-game in-memory state (after the commit).
       await cleanupGameState(gameId);
     }

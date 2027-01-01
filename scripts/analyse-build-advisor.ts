@@ -111,7 +111,10 @@ function main(): void {
   }
 
   const lines = fs.readFileSync(fullPath, 'utf-8').trim().split('\n');
-  const events: GameEvent[] = lines.map(line => JSON.parse(line));
+  // A finished game's log closes with a `game_end` line, which is not a turn.
+  const events: GameEvent[] = lines
+    .map(line => JSON.parse(line))
+    .filter(entry => entry.type !== 'game_end');
 
   const advisorCalls: AdvisorCall[] = [];
   const buildTurnsWithoutAdvisor: GameEvent[] = [];

@@ -306,6 +306,39 @@ describe('BotTurnTrigger — JIRA-19: LLM metadata persistence', () => {
     );
   });
 
+  // ── Issue #421: training-data fields in the turn line ───────────────────
+
+  it('logs the executed timeline, seat and planned route when the result carries them (#421)', async () => {
+    const executedTimeline = [
+      { type: 'build', segmentsBuilt: 1, cost: 2, segments: [{ from: { row: 1, col: 1 }, to: { row: 1, col: 2 }, cost: 2 }] },
+    ];
+    const routePlanned = { stops: [{ action: 'deliver', loadType: 'Coal', city: 'Hamburg', cardId: 61 }], currentStopIndex: 0 };
+    mockTakeTurn.mockResolvedValue(makeBotTurnResult({ executedTimeline, routePlanned }) as any);
+
+    await onTurnChange('game-1', 0, 'bot-1');
+
+    expect(mockAppendTurn).toHaveBeenCalledWith(
+      'game-1',
+      expect.objectContaining({ seat: 0, actionTimeline: executedTimeline, routePlanned }),
+    );
+    // The client still gets the plan-built timeline, unchanged.
+    const completeCall = mockEmitToGame.mock.calls.find(c => c[1] === 'bot:turn-complete');
+    expect((completeCall![2] as any).actionTimeline).toEqual([{ step: 1, action: 'BuildTrack', detail: 'build 3 segments' }]);
+    expect(completeCall![2]).not.toHaveProperty('executedTimeline');
+    expect(completeCall![2]).not.toHaveProperty('stateBefore');
+  });
+
+  it('logs no timeline when the turn executed nothing, and a null route when it had none (#421)', async () => {
+    mockTakeTurn.mockResolvedValue(makeBotTurnResult({ executedTimeline: [] }) as any);
+
+    await onTurnChange('game-1', 0, 'bot-1');
+
+    const entry = mockAppendTurn.mock.calls[0][1];
+    expect(entry.actionTimeline).toBeUndefined();
+    expect(entry.routePlanned).toBeNull();
+    expect(entry.stateBefore).toBeUndefined();
+  });
+
   it('should pass originalPlan to appendTurn when guardrail overrides (JIRA-143)', async () => {
     mockTakeTurn.mockResolvedValue(makeBotTurnResult({
       guardrailOverride: true,
