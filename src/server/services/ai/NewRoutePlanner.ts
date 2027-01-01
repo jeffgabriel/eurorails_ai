@@ -46,6 +46,7 @@ import { ContextBuilder } from './ContextBuilder';
 import { ContextSerializer } from './prompts/ContextSerializer';
 import { LLMStrategyBrain } from './LLMStrategyBrain';
 import { TurnExecutor } from './TurnExecutor';
+import { markPreExecuted } from './preExecutedSteps';
 import { ActionResolver } from './ActionResolver';
 import { TurnExecutorPlanner, CompositionTrace } from './TurnExecutorPlanner';
 import { routeTurnMadeNoProgress } from './ActiveRouteContinuer';
@@ -263,7 +264,7 @@ export class NewRoutePlanner {
           // route planned below may store its moves before the turn's plan runs.
           // The drop stays in the plan, marked done, so the turn still shows it.
           for (const deadLoad of deadLoads) {
-            const dropPlan: TurnPlanDropLoad & { preExecuted?: boolean } = {
+            const dropPlan: TurnPlanDropLoad = {
               type: AIActionType.DropLoad,
               load: deadLoad,
               city: botCity,
@@ -272,7 +273,7 @@ export class NewRoutePlanner {
             try {
               const dropResult = await TurnExecutor.executePlan(dropPlan, snapshot);
               if (dropResult.success) {
-                dropPlan.preExecuted = true;
+                markPreExecuted(dropPlan, dropResult);
               } else {
                 console.warn(`${tag} [JIRA-89] Drop of dead load ${deadLoad} at ${botCity} failed: ${dropResult.error ?? 'unknown error'}. Left for the end of the turn.`);
               }

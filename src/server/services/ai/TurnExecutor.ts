@@ -25,6 +25,7 @@ import { getCityNameAtPosition } from '../../../shared/services/cityPositionReso
 import { capture as captureSnapshot } from './WorldSnapshotService';
 import { drawOutOfMajorCities } from './majorCityBuildDirection';
 import { recordExecutedStep } from './TurnRecorder';
+import { preExecutedResultOf } from './preExecutedSteps';
 
 export interface ExecutionResult {
   success: boolean;
@@ -131,6 +132,8 @@ export class TurnExecutor {
     // JIRA-173: Skip plans that were already executed during TurnExecutorPlanner's
     // early delivery path (preExecuted=true prevents double-execution).
     if ((plan as { preExecuted?: boolean }).preExecuted) {
+      const stored = preExecutedResultOf(plan);
+      if (stored) return stored;
       return {
         success: true,
         action: plan.type as AIActionType,
@@ -293,13 +296,30 @@ export class TurnExecutor {
     let lastAction = AIActionType.PassTurn;
     let lastResult: ExecutionResult | null = null;
     const concatenatedPath: { row: number; col: number }[] = [];
+    // Collect movement path for animation (deduplicate shared endpoints)
+    const appendMovementPath = (stepPath: { row: number; col: number }[] | undefined): void => {
+      if (!stepPath || stepPath.length === 0) return;
+      const last = concatenatedPath[concatenatedPath.length - 1];
+      const first = stepPath[0];
+      const startIndex = (last && last.row === first.row && last.col === first.col) ? 1 : 0;
+      concatenatedPath.push(...stepPath.slice(startIndex));
+    };
 
     for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
       const step = steps[stepIndex];
       // JIRA-173: Skip plans that were already executed during TurnExecutorPlanner's
       // early delivery path. The delivery has already been committed to DB and the
       // plan carries preExecuted=true to prevent double-execution here.
+      // Its saved result still counts toward the turn's totals.
       if ((step as { preExecuted?: boolean }).preExecuted) {
+        const stored = preExecutedResultOf(step);
+        if (stored) {
+          totalCost += stored.cost;
+          totalSegments += stored.segmentsBuilt;
+          lastAction = stored.action;
+          lastResult = stored;
+          appendMovementPath(stored.movementPath);
+        }
         continue;
       }
 
@@ -356,13 +376,7 @@ export class TurnExecutor {
       snapshot.bot.money = result.remainingMoney;
       lastResult = result;
 
-      // Collect movement path for animation (deduplicate shared endpoints)
-      if (result.movementPath && result.movementPath.length > 0) {
-        const last = concatenatedPath[concatenatedPath.length - 1];
-        const first = result.movementPath[0];
-        const startIndex = (last && last.row === first.row && last.col === first.col) ? 1 : 0;
-        concatenatedPath.push(...result.movementPath.slice(startIndex));
-      }
+      appendMovementPath(result.movementPath);
 
       // Update snapshot.bot.position so subsequent steps see the new position.
       // Loads mutations now live inside the per-action handlers

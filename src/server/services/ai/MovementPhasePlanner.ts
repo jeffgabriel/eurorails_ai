@@ -42,6 +42,7 @@ import { computeBuildSegments } from './computeBuildSegments';
 import { LLMStrategyBrain } from './LLMStrategyBrain';
 import { ActionResolver } from './ActionResolver';
 import { TurnExecutorPlanner, CompositionTrace, RouteAbandonRecord, AbandonReason } from './TurnExecutorPlanner';
+import { markPreExecuted } from './preExecutedSteps';
 import { TurnExecutor, ExecutionResult } from './TurnExecutor';
 import { PostDeliveryReplanner, PostDeliveryOutcome } from './PostDeliveryReplanner';
 
@@ -878,11 +879,10 @@ export class MovementPhasePlanner {
       durationMs: 0,
     };
     for (const plan of plans) {
-      const pending = plan as TurnPlan & { preExecuted?: boolean };
-      if (pending.preExecuted) continue;
+      if ((plan as { preExecuted?: boolean }).preExecuted) continue;
       lastResult = await TurnExecutor.executePlan(plan, snapshot);
       if (!lastResult.success) return lastResult;
-      pending.preExecuted = true;
+      markPreExecuted(plan, lastResult);
       if (plan.type === AIActionType.MoveTrain && typeof lastResult.remainingMoney === 'number') {
         // Track use fees are charged when the move is stored.
         snapshot.bot.money = lastResult.remainingMoney;

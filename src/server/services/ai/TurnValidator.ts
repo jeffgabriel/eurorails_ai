@@ -27,6 +27,7 @@ import {
 } from '../../../shared/services/cityEntryLimits';
 import { TrackCostSegment } from '../../../shared/services/trackBuildCost';
 import { getHexNeighbors } from '../MapTopology';
+import { isPreExecuted } from './preExecutedSteps';
 
 export interface HardGateResult {
   gate: string;
@@ -576,9 +577,12 @@ export class TurnValidator {
       }
     }
 
+    // A step already carried out has had its fee paid, or its payout received:
+    // both are in the bot's cash, and counting them again would be twice.
     // Also account for movement fees in the plan
     let movementFees = 0;
     for (const step of steps) {
+      if (isPreExecuted(step)) continue;
       if (step.type === AIActionType.MoveTrain) {
         movementFees += (step as TurnPlanMoveTrain).totalFee;
       }
@@ -587,6 +591,7 @@ export class TurnValidator {
     // Account for delivery income that executes before builds in the same plan
     let deliveryIncome = 0;
     for (const step of steps) {
+      if (isPreExecuted(step)) continue;
       if (step.type === AIActionType.DeliverLoad) {
         deliveryIncome += (step as TurnPlanDeliverLoad).payout;
       }

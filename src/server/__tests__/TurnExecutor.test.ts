@@ -1,4 +1,5 @@
 import { TurnExecutor } from '../services/ai/TurnExecutor';
+import { markPreExecuted } from '../services/ai/preExecutedSteps';
 import {
   FeasibleOption,
   WorldSnapshot,
@@ -946,6 +947,56 @@ describe('JIRA-83: MultiAction DELIVER/DROP skip at unnamed milepost', () => {
 
     expect(result.success).toBe(true);
     expect(result.payment).toBe(19);
+  });
+});
+
+describe('steps carried out ahead of the plan', () => {
+  const move = {
+    type: AIActionType.MoveTrain,
+    path: [{ row: 5, col: 5 }, { row: 5, col: 6 }],
+    fees: new Set<string>(['opponent-1']),
+    totalFee: 4,
+  };
+  const pickup = { type: AIActionType.PickupLoad, load: 'Steel', city: 'Berlin' };
+  const done = (action: AIActionType, cost: number, path?: { row: number; col: number }[]) => ({
+    success: true,
+    action,
+    cost,
+    segmentsBuilt: 0,
+    remainingMoney: 46,
+    durationMs: 1,
+    movementPath: path,
+  });
+
+  it('counts their cost, action and path in the totals without running them again', async () => {
+    const moveStep = { ...move };
+    const pickupStep = { ...pickup };
+    markPreExecuted(moveStep as any, done(AIActionType.MoveTrain, 4, move.path));
+    markPreExecuted(pickupStep as any, done(AIActionType.PickupLoad, 0));
+    const snapshot = makeSnapshot({ position: { row: 5, col: 6 }, money: 46 });
+
+    const result = await TurnExecutor.executePlan(
+      { type: 'MultiAction', steps: [moveStep, pickupStep] } as any,
+      snapshot,
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.action).toBe(AIActionType.PickupLoad);
+    expect(result.cost).toBe(4);
+    expect(result.movementPath).toEqual(move.path);
+    expect(PlayerService.moveTrainForUser).not.toHaveBeenCalled();
+  });
+
+  it('returns the saved result of a single step carried out early', async () => {
+    const moveStep = { ...move };
+    markPreExecuted(moveStep as any, done(AIActionType.MoveTrain, 4, move.path));
+    const snapshot = makeSnapshot({ position: { row: 5, col: 6 }, money: 46 });
+
+    const result = await TurnExecutor.executePlan(moveStep as any, snapshot);
+
+    expect(result.action).toBe(AIActionType.MoveTrain);
+    expect(result.cost).toBe(4);
+    expect(PlayerService.moveTrainForUser).not.toHaveBeenCalled();
   });
 });
 
